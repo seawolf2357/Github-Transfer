@@ -51,93 +51,161 @@ def brave_search_repo(repo_url: str, count: int = 5) -> List[Dict]:
 
 # ========== Friendli LLM 헬퍼 ========== #
 def friendli_generate_scaffold(context: str) -> Dict:
-    """Friendli AI로 app.py 및 requirements.txt 자동 생성"""
-    token = os.getenv("FRIENDLI_TOKEN")
-    if not token:
-        raise RuntimeError("환경변수 FRIENDLI_TOKEN이 설정되어 있지 않습니다.")
+    """AI로 app.py 및 requirements.txt 자동 생성 (Friendli 우선, OpenAI 폴백)"""
     
-    payload = {
-        "model": "meta-llama-3.1-70b-instruct",
-        "messages": [
-            {
-                "role": "system",
-                "content": textwrap.dedent("""
-                You are an expert Hugging Face Space architect. Given repository context, 
-                generate a Gradio app that showcases the repository's functionality.
-                
-                Output a JSON with these keys:
-                - app_py: Complete Gradio app code
-                - requirements_txt: Required Python packages
-                - need_docker: Boolean for Docker requirement
-                - dockerfile: Dockerfile content (if need_docker is true)
-                - summary: Brief description of the generated app
-                
-                Important guidelines:
-                1. Always use Gradio for the interface
-                2. Make the app functional and user-friendly
-                3. Include proper error handling
-                4. Add clear instructions in the interface
-                5. Use appropriate Gradio components for the task
-                """)
-            },
-            {"role": "user", "content": context}
-        ],
-        "max_tokens": 16384,
-        "temperature": 0.7,
-        "top_p": 0.9,
-        "stream": False
+    # 먼저 Friendli 시도
+    friendli_token = os.getenv("FRIENDLI_TOKEN")
+    if friendli_token:
+        try:
+            payload = {
+                "model": "meta-llama-3.1-70b-instruct",
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": textwrap.dedent("""
+                        You are an expert Hugging Face Space architect. Given repository context, 
+                        generate a Gradio app that showcases the repository's functionality.
+                        
+                        Output a JSON with these keys:
+                        - app_py: Complete Gradio app code
+                        - requirements_txt: Required Python packages
+                        - need_docker: Boolean for Docker requirement
+                        - dockerfile: Dockerfile content (if need_docker is true)
+                        - summary: Brief description of the generated app
+                        
+                        Important guidelines:
+                        1. Always use Gradio for the interface
+                        2. Make the app functional and user-friendly
+                        3. Include proper error handling
+                        4. Add clear instructions in the interface
+                        5. Use appropriate Gradio components for the task
+                        """)
+                    },
+                    {"role": "user", "content": context}
+                ],
+                "max_tokens": 16384,
+                "temperature": 0.7,
+                "top_p": 0.9,
+                "stream": False
+            }
+            
+            headers = {
+                "Authorization": f"Bearer {friendli_token}",
+                "Content-Type": "application/json"
+            }
+            
+            # Friendli API 시도 (여러 엔드포인트)
+            for endpoint in [
+                "https://api.friendli.ai/v1/chat/completions",
+                "https://api.friendli.ai/dedicated/v1/chat/completions",
+                "https://api.friendli.ai/serverless/v1/chat/completions"
+            ]:
+                try:
+                    r = requests.post(endpoint, json=payload, headers=headers, timeout=120)
+                    if r.status_code == 200:
+                        response_text = r.json()["choices"][0]["message"]["content"]
+                        print(f"✅ Friendli API 성공: {endpoint}")
+                        
+                        # JSON 파싱
+                        if "```json" in response_text:
+                            start = response_text.find("```json") + 7
+                            end = response_text.find("```", start)
+                            response_text = response_text[start:end].strip()
+                        
+                        return json.loads(response_text)
+                except:
+                    continue
+            
+            print("⚠️ Friendli API 실패, OpenAI로 폴백합니다...")
+        except Exception as e:
+            print(f"⚠️ Friendli 오류: {e}")
+    
+    # OpenAI API 폴백
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        try:
+            headers = {
+                "Authorization": f"Bearer {openai_key}",
+                "Content-Type": "application/json"
+            }
+            
+            payload = {
+                "model": "gpt-4o-mini",  # 수정된 모델명
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": textwrap.dedent("""
+                        You are an expert Hugging Face Space architect. Given repository context, 
+                        generate a Gradio app that showcases the repository's functionality.
+                        
+                        Output ONLY a valid JSON object (no markdown, no explanation) with these keys:
+                        - app_py: Complete Gradio app code as a string
+                        - requirements_txt: Required Python packages as a string (one per line)
+                        - need_docker: Boolean for Docker requirement
+                        - dockerfile: Dockerfile content as a string (only if need_docker is true)
+                        - summary: Brief description of the generated app
+                        
+                        Important guidelines:
+                        1. Always use Gradio for the interface
+                        2. Make the app functional and user-friendly
+                        3. Include proper error handling
+                        4. Add clear instructions in the interface
+                        5. Use appropriate Gradio components for the task
+                        6. Ensure all code is properly escaped for JSON
+                        """)
+                    },
+                    {"role": "user", "content": f"Create a Gradio app for this repository:\n\n{context}"}
+                ],
+                "temperature": 0.7,
+                "max_tokens": 8192
+            }
+            
+            r = requests.post(
+                "https://api.openai.com/v1/chat/completions",
+                json=payload,
+                headers=headers,
+                timeout=120
+            )
+            r.raise_for_status()
+            
+            response_text = r.json()["choices"][0]["message"]["content"]
+            print("✅ OpenAI API 성공")
+            
+            # JSON 파싱
+            if "```json" in response_text:
+                start = response_text.find("```json") + 7
+                end = response_text.find("```", start)
+                response_text = response_text[start:end].strip()
+            
+            return json.loads(response_text)
+            
+        except Exception as e:
+            print(f"⚠️ OpenAI API 오류: {e}")
+    
+    # 모든 API 실패 시 기본 템플릿 반환
+    print("⚠️ 모든 AI API 실패, 기본 템플릿 사용")
+    return {
+        "app_py": textwrap.dedent("""
+            import gradio as gr
+            
+            def main(text):
+                return f"Hello! You entered: {text}"
+            
+            demo = gr.Interface(
+                fn=main,
+                inputs=gr.Textbox(label="Input", placeholder="Enter text here..."),
+                outputs=gr.Textbox(label="Output"),
+                title="Auto-Generated Gradio Space",
+                description="This Space was automatically created. Please customize app.py based on your repository's functionality."
+            )
+            
+            if __name__ == "__main__":
+                demo.launch()
+        """),
+        "requirements_txt": "gradio>=4.0.0",
+        "need_docker": False,
+        "summary": "Basic Gradio template - please customize based on your repository"
     }
-    
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json"
-    }
-    
-    try:
-        # 올바른 Friendli API 엔드포인트 사용
-        r = requests.post(
-            "https://api.friendli.ai/v1/chat/completions",  # 수정된 URL
-            json=payload,
-            headers=headers,
-            timeout=120
-        )
-        r.raise_for_status()
-        
-        # JSON 응답 파싱
-        response_text = r.json()["choices"][0]["message"]["content"]
-        
-        # JSON 블록 추출 (```json ... ``` 형식 처리)
-        if "```json" in response_text:
-            start = response_text.find("```json") + 7
-            end = response_text.find("```", start)
-            response_text = response_text[start:end].strip()
-        
-        return json.loads(response_text)
-    except json.JSONDecodeError as e:
-        print(f"⚠️ JSON 파싱 오류: {e}")
-        # 기본 Gradio 앱 반환
-        return {
-            "app_py": textwrap.dedent("""
-                import gradio as gr
-                
-                def main():
-                    return "This is an auto-generated Gradio app. Please customize it based on your repository."
-                
-                demo = gr.Interface(
-                    fn=main,
-                    inputs=None,
-                    outputs="text",
-                    title="Auto-Generated Space",
-                    description="This Space was automatically created. Please update app.py to add your functionality."
-                )
-                
-                if __name__ == "__main__":
-                    demo.launch()
-            """),
-            "requirements_txt": "gradio>=4.0.0",
-            "need_docker": False,
-            "summary": "Basic Gradio template - please customize based on your repository"
-        }
 
 # ========== 메인 배포 로직 ========== #
 def deploy(repo_url: str, hf_token: str, private: bool = False, hardware: Optional[str] = None) -> str:
@@ -384,9 +452,17 @@ GitHub URL을 입력해주세요.
 4. `BAPI_TOKEN` = `[발급받은 키]` 추가"""
         
         elif "FRIENDLI_TOKEN" in error_msg:
-            return """### ❌ Friendli AI 토큰 필요
+            return """### ❌ AI API 토큰 필요
 
-**설정 방법:**
+**다음 중 하나를 설정해주세요:**
+
+**옵션 1: OpenAI API** (권장)
+1. [OpenAI Platform](https://platform.openai.com/) 가입
+2. API Key 발급
+3. **이 Space의** Settings → Variables and secrets
+4. `OPENAI_API_KEY` = `[발급받은 키]` 추가
+
+**옵션 2: Friendli AI**
 1. [Friendli AI](https://friendli.ai/) 가입
 2. API Key 발급
 3. **이 Space의** Settings → Variables and secrets
@@ -642,7 +718,9 @@ def create_ui():
                 
                 ### 필요한 API 키
                 1. **BAPI_TOKEN**: [Brave Search API](https://brave.com/search/api/) (무료)
-                2. **FRIENDLI_TOKEN**: [Friendli AI](https://friendli.ai/) (무료 크레딧 제공)
+                2. **AI API** (둘 중 하나):
+                   - **OPENAI_API_KEY**: [OpenAI](https://platform.openai.com/) (권장, gpt-4o-mini 사용)
+                   - **FRIENDLI_TOKEN**: [Friendli AI](https://friendli.ai/) (무료 크레딧)
                 
                 ### 문제 해결
                 - **빌드 실패**: Space의 Logs 탭 확인
