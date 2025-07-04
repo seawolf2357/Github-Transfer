@@ -71,7 +71,7 @@ def generate_gradio_app(context: str) -> Dict:
                 "messages": [
                     {
                         "role": "system",
-                        "content": "You are an expert at creating Gradio apps. Generate a complete, working Gradio app based on the repository context. Return only valid JSON with keys: app_py, requirements_txt, summary."
+                        "content": "You are an expert at creating Gradio apps. Generate a complete, working Gradio app based on the repository context. Return only valid JSON with keys: app_py, requirements_txt, summary. IMPORTANT: Always use gradio>=5.35.0 in requirements_txt."
                     },
                     {"role": "user", "content": f"Create a Gradio app for:\n{context[:4000]}"}
                 ],
@@ -118,7 +118,7 @@ def generate_gradio_app(context: str) -> Dict:
                     "messages": [
                         {
                             "role": "system",
-                            "content": "Generate a Gradio app. Return JSON with keys: app_py, requirements_txt, summary."
+                            "content": "Generate a Gradio app. Return JSON with keys: app_py, requirements_txt, summary. IMPORTANT: Always use gradio>=5.35.0 in requirements_txt."
                         },
                         {"role": "user", "content": f"Create Gradio app for:\n{context[:4000]}"}
                     ],
@@ -203,7 +203,7 @@ def deploy(repo_url: str, hf_token: str, private: bool = False) -> str:
     if ai_result and "app_py" in ai_result:
         # AI 생성 성공
         app_code = ai_result["app_py"]
-        requirements = ai_result.get("requirements_txt", "gradio>=4.0.0")
+        requirements = ai_result.get("requirements_txt", "gradio>=5.35.0")
         summary = ai_result.get("summary", "AI-generated Gradio app")
     else:
         # 기본 템플릿 사용
@@ -236,7 +236,7 @@ demo = gr.Interface(
 if __name__ == "__main__":
     demo.launch()
 '''
-        requirements = "gradio>=4.0.0"
+        requirements = "gradio>=5.35.0"
         summary = "Basic Gradio template - please customize!"
     
     # README 생성
@@ -246,7 +246,7 @@ emoji: 🚀
 colorFrom: blue
 colorTo: green
 sdk: gradio
-sdk_version: 4.44.1
+sdk_version: 5.35.0
 app_file: app.py
 pinned: false
 ---
