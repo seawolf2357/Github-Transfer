@@ -18,6 +18,11 @@ def launch_deploy_oauth(repo_url, private, profile: gr.OAuthProfile | None):
 상단의 'Sign in with Hugging Face' 버튼을 클릭해 로그인해주세요."""
     
     hf_token = profile.token
+    
+    # 토큰 정리 (OAuth에서도 안전하게)
+    if hf_token:
+        hf_token = hf_token.strip()
+    
     return _deploy_space(repo_url, hf_token, private)
 
 def launch_deploy_manual(repo_url, hf_token, private):
@@ -27,10 +32,30 @@ def launch_deploy_manual(repo_url, hf_token, private):
         
 Hugging Face Write 토큰을 입력해주세요."""
     
+    # 토큰 정리 (공백, 줄바꿈 제거)
+    hf_token = hf_token.strip()
+    
+    # 토큰 형식 검증
+    if not hf_token.startswith("hf_"):
+        return """### ❌ 잘못된 토큰 형식
+        
+토큰은 'hf_'로 시작해야 합니다.
+https://huggingface.co/settings/tokens 에서 Write 권한 토큰을 생성해주세요."""
+    
     return _deploy_space(repo_url, hf_token, private)
 
 def _deploy_space(repo_url, hf_token, private):
     """공통 배포 로직"""
+    # URL 정리
+    repo_url = repo_url.strip()
+    
+    # URL 검증
+    if not repo_url.startswith(("https://github.com/", "http://github.com/", "git@github.com:")):
+        return """### ❌ 잘못된 Repository URL
+        
+GitHub URL 형식이 올바르지 않습니다.
+예시: https://github.com/username/repository"""
+    
     # 환경변수 대신 직접 토큰 전달
     try:
         link = deploy(repo_url, hf_token, private=private)
@@ -56,6 +81,16 @@ Space Settings > Variables and secrets에서 `BAPI_TOKEN`을 설정해주세요.
 
 Space Settings > Variables and secrets에서 `FRIENDLI_TOKEN`을 설정해주세요.
 [Friendli AI](https://friendli.ai/) 에서 API 키를 발급받을 수 있습니다."""
+        elif "Invalid header value" in error_msg:
+            return """### ❌ 토큰 오류
+
+토큰에 잘못된 문자가 포함되어 있습니다.
+토큰을 다시 복사하여 공백이나 줄바꿈 없이 붙여넣어주세요."""
+        elif "401" in error_msg or "403" in error_msg:
+            return """### ❌ 인증 실패
+
+토큰이 유효하지 않거나 Write 권한이 없습니다.
+https://huggingface.co/settings/tokens 에서 Write 권한이 있는 토큰인지 확인해주세요."""
         else:
             return f"""### ❌ 배포 오류
 
