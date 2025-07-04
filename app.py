@@ -273,26 +273,38 @@ Automatically deployed from: {repo_url}
     return f"https://huggingface.co/spaces/{space_id}"
 
 # ========== Gradio UI ========== #
-def launch_deploy(repo_url: str, private: bool, request: gr.Request) -> str:
+def launch_deploy(repo_url: str, private: bool, profile: gr.OAuthProfile | None) -> str:
     """Gradio UI에서 호출되는 배포 함수"""
-    # 토큰 가져오기 (우선순위: Gradio 인증 → 환경변수)
+    # OAuth 프로필에서 토큰 가져오기
     hf_token = None
     
-    # Gradio 인증 헤더 확인
-    auth_header = request.headers.get("authorization")
-    if auth_header and auth_header.startswith("Bearer "):
-        hf_token = auth_header.split(" ")[1].strip()
+    if profile and hasattr(profile, 'token'):
+        hf_token = profile.token
     
     # 환경변수 폴백
     if not hf_token:
         hf_token = os.environ.get("HF_TOKEN")
     
     if not hf_token:
+        # Space가 로그인된 사용자의 것인지 확인
+        space_token = os.environ.get("SPACE_AUTHOR_TOKEN")
+        if space_token:
+            hf_token = space_token
+    
+    if not hf_token:
         return """### ❌ 인증 필요
         
 다음 중 하나의 방법으로 인증해주세요:
-1. **우측 상단 프로필 → Sign in with Hugging Face**
-2. **Space Settings → Variables and secrets → HF_TOKEN 설정**"""
+1. **우측 상단 프로필 → Sign in with Hugging Face** (OAuth 활성화 필요)
+2. **Space Settings → Variables and secrets → HF_TOKEN 설정**
+
+**참고**: OAuth를 사용하려면 Space의 README.md에 다음을 추가하세요:
+```yaml
+hf_oauth: true
+hf_oauth_scopes:
+  - read-repos
+  - write-repos
+```"""
     
     # URL 검증
     repo_url = repo_url.strip()
@@ -371,6 +383,9 @@ GitHub URL을 입력해주세요.
 # ========== Gradio App ========== #
 def create_ui():
     """Gradio UI 생성"""
+    # OAuth 사용 가능 여부 확인
+    oauth_available = os.environ.get("SPACE_ID") is not None
+    
     with gr.Blocks(
         title="HF Space Auto-Deployer",
         theme=gr.themes.Soft(),
@@ -420,6 +435,13 @@ def create_ui():
             border-left: 4px solid #2196F3;
             margin: 10px 0;
         }
+        .warning-box {
+            background-color: #fff3cd;
+            padding: 15px;
+            border-radius: 8px;
+            border-left: 4px solid #ffc107;
+            margin: 10px 0;
+        }
         .examples-box {
             background-color: #f3e5f5;
             padding: 15px;
@@ -438,13 +460,24 @@ def create_ui():
             """)
             
             # 인증 안내
-            gr.Markdown("""
-            <div class="info-box">
-            <b>🔐 인증 방법:</b><br>
-            • <b>방법 1</b>: 우측 상단 프로필 → Sign in with Hugging Face<br>
-            • <b>방법 2</b>: Space Settings에서 HF_TOKEN 환경변수 설정
-            </div>
-            """)
+            if oauth_available:
+                gr.LoginButton(value="Sign in with Hugging Face", size="lg")
+                gr.Markdown("""
+                <div class="info-box">
+                <b>🔐 인증 방법:</b><br>
+                • <b>방법 1</b>: 위의 'Sign in with Hugging Face' 버튼 클릭<br>
+                • <b>방법 2</b>: Space Settings에서 HF_TOKEN 환경변수 설정
+                </div>
+                """)
+            else:
+                # OAuth가 비활성화된 경우
+                gr.Markdown("""
+                <div class="warning-box">
+                <b>⚠️ 수동 인증 모드</b><br>
+                Space Settings → Variables and secrets에서 <code>HF_TOKEN</code>을 설정해주세요.<br>
+                <a href="https://huggingface.co/settings/tokens" target="_blank">→ 토큰 생성하기</a>
+                </div>
+                """)
             
             # 입력 필드
             with gr.Group():
