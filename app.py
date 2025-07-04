@@ -33,6 +33,9 @@ def brave_search_repo(repo_url: str, count: int = 5) -> List[Dict]:
     if not api_key:
         raise RuntimeError("환경변수 BAPI_TOKEN이 설정되어 있지 않습니다.")
     
+    # API 키 정리 (줄바꿈, 공백 제거)
+    api_key = api_key.strip()
+    
     headers = {"X-Subscription-Token": api_key, "Accept": "application/json"}
     params = {"q": f'site:github.com "{repo_url}"', "count": count, "search_lang": "en"}
     
