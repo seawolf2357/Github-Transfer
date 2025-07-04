@@ -31,10 +31,7 @@ Hugging Face Write 토큰을 입력해주세요."""
 
 def _deploy_space(repo_url, hf_token, private):
     """공통 배포 로직"""
-    # 기존 환경변수 백업 및 임시 설정
-    old_token = os.environ.get("HF_TOKEN")
-    os.environ["HF_TOKEN"] = hf_token
-    
+    # 환경변수 대신 직접 토큰 전달
     try:
         link = deploy(repo_url, hf_token, private=private)
         return f"""### ✅ Space 생성 완료
@@ -46,21 +43,28 @@ def _deploy_space(repo_url, hf_token, private):
 ---
 *배포된 Space가 제대로 작동하는지 확인해보세요.*"""
     except Exception as e:
-        return f"""### ❌ 배포 오류
+        error_msg = str(e)
+        
+        # 특정 오류에 대한 상세 안내
+        if "BAPI_TOKEN" in error_msg:
+            return """### ❌ Brave Search API 토큰 필요
 
-오류 내용: `{str(e)}`
+Space Settings > Variables and secrets에서 `BAPI_TOKEN`을 설정해주세요.
+[Brave Search API](https://brave.com/search/api/) 에서 무료 키를 발급받을 수 있습니다."""
+        elif "FRIENDLI_TOKEN" in error_msg:
+            return """### ❌ Friendli AI 토큰 필요
+
+Space Settings > Variables and secrets에서 `FRIENDLI_TOKEN`을 설정해주세요.
+[Friendli AI](https://friendli.ai/) 에서 API 키를 발급받을 수 있습니다."""
+        else:
+            return f"""### ❌ 배포 오류
+
+오류 내용: `{error_msg}`
 
 **가능한 원인:**
 - 잘못된 Repository URL
 - 권한 부족 (write 권한 필요)
-- 네트워크 문제
-- API 토큰 환경변수 미설정 (BAPI_TOKEN, FRIENDLI_TOKEN)"""
-    finally:
-        # 환경변수 복원
-        if old_token:
-            os.environ["HF_TOKEN"] = old_token
-        elif "HF_TOKEN" in os.environ:
-            del os.environ["HF_TOKEN"]
+- 네트워크 문제"""
 
 # Gradio 앱 구성
 with gr.Blocks(
@@ -192,7 +196,36 @@ with gr.Blocks(
         """)
 
 if __name__ == "__main__":
+    # 시작 시 환경 체크
+    print("\n" + "="*50)
+    print("🚀 HF Space Auto-Deployer 시작")
+    print("="*50)
+    
+    # 필수 환경변수 체크
+    missing_vars = []
+    if not os.getenv("BAPI_TOKEN"):
+        missing_vars.append("BAPI_TOKEN (Brave Search API)")
+    if not os.getenv("FRIENDLI_TOKEN"):
+        missing_vars.append("FRIENDLI_TOKEN (Friendli AI)")
+    
+    if missing_vars:
+        print("\n⚠️  다음 환경변수가 설정되지 않았습니다:")
+        for var in missing_vars:
+            print(f"   - {var}")
+        print("\nSpace Settings > Variables and secrets에서 설정해주세요.")
+    else:
+        print("✅ 모든 필수 환경변수가 설정되었습니다.")
+    
+    # OAuth 상태 확인
+    if OAUTH_ENABLED:
+        print("✅ OAuth가 활성화되었습니다.")
+    else:
+        print("ℹ️  OAuth가 비활성화되었습니다. (수동 토큰 입력 모드)")
+    
+    print("="*50 + "\n")
+    
     demo.launch(
         ssr_mode=False,  # SSR 비활성화로 경고 제거
-        show_error=True
+        show_error=True,
+        quiet=True  # Gradio 기본 출력 최소화
     )
