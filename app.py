@@ -286,7 +286,7 @@ Return ONLY valid JSON with these exact keys:
                 "model": "gpt-4o-mini",
                 "messages": [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": f"Create a fully functional Gradio app for this repository. IMPORTANT: Do not use 'from agent import' or any local imports that won't exist in the deployed environment. Only use standard libraries and pip-installable packages:\n\n{context[:8000]}"}
+                    {"role": "user", "content": f"Create a fully functional Gradio app for this repository. IMPORTANT: Do not use 'from agent import' or any local imports that won't exist in the deployed environment. Only use standard libraries and pip-installable packages. For LongAnimation or similar animation projects, create a complete interface with model checking, download instructions, and demo functionality:\n\n{context[:8000]}"}
                 ],
                 "temperature": 0.3,
                 "max_tokens": 4000
@@ -392,6 +392,10 @@ def create_smart_template(repo_url: str, analysis: Dict) -> Dict:
     if "webagent" in repo_name.lower() or "web-agent" in repo_name.lower():
         return create_webagent_template(repo_url, repo_name, description, analysis)
     
+    # LongAnimation 특별 처리
+    if "longanimation" in repo_name.lower() or "animation" in repo_name.lower():
+        return create_longanimation_template(repo_url, repo_name, description, analysis)
+    
     # 의존성 기반 앱 타입 결정
     deps = " ".join(analysis.get("dependencies", [])) if analysis else ""
     has_ml = any(lib in deps for lib in ["torch", "tensorflow", "transformers", "scikit-learn"])
@@ -401,14 +405,15 @@ def create_smart_template(repo_url: str, analysis: Dict) -> Dict:
     
     # 모델 파일이 필요한 프로젝트 확인
     needs_models = (analysis and len(analysis.get("model_files", [])) > 0) or \
-                   "animation" in repo_name.lower() or \
-                   "stable-diffusion" in repo_name.lower() or \
                    "model" in repo_name.lower()
     
     # 기본 requirements
     requirements = ["gradio>=5.35.0"]
     if analysis and analysis.get("dependencies"):
-        requirements.extend(analysis["dependencies"][:10])  # 주요 의존성만
+        # 주요 의존성만 필터링 (git+ 제외)
+        filtered_deps = [dep for dep in analysis["dependencies"][:15] 
+                        if not dep.startswith("git+") and not dep.startswith("-e")]
+        requirements.extend(filtered_deps)
     
     # 앱 타입별 템플릿 생성
     if needs_models and (has_cv or "animation" in repo_name.lower()):
@@ -743,11 +748,322 @@ with gr.Blocks(title="{repo_name}") as demo:
 if __name__ == "__main__":
     demo.launch()
 '''
+def create_longanimation_template(repo_url: str, repo_name: str, description: str, analysis: Dict) -> Dict:
+    """LongAnimation 전용 템플릿"""
+    app_code = '''import gradio as gr
+import os
+import torch
+import numpy as np
+from PIL import Image
+import json
+import tempfile
+from pathlib import Path
+import cv2
+
+# Check GPU availability
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"Using device: {device}")
+
+# Model files and paths
+REQUIRED_MODELS = {
+    "CogVideoX": "pretrained_weights/CogVideoX1.5-5B-I2V",
+    "VideoXL": "pretrained_weights/videoxl",
+    "LongAnimation": "pretrained_weights/longanimation",
+    "SketchDiT": "pretrained_weights/longanimation/sketchdit_checkpoint.pth",
+    "DGLM": "pretrained_weights/longanimation/dglm_checkpoint.pth"
+}
+
+def check_models():
+    """Check if all required model files exist"""
+    missing = []
+    for name, path in REQUIRED_MODELS.items():
+        if not os.path.exists(path):
+            missing.append(f"{name}: {path}")
+    return missing
+
+def download_models_guide():
+    """Return detailed instructions for downloading models"""
+    return """
+## 📥 Required Model Files
+
+This application requires several pre-trained models for LongAnimation:
+
+### 1. CogVideoX-1.5 I2V Model
+- Download from: [HuggingFace](https://huggingface.co/THUDM/CogVideoX1.5-5B-I2V)
+- Place in: `pretrained_weights/CogVideoX1.5-5B-I2V/`
+
+### 2. Video-XL Model (Long Video Understanding)
+- Download from: [HuggingFace](https://huggingface.co/sy1998/Video_XL/tree/main)
+- Place in: `pretrained_weights/videoxl/`
+
+### 3. LongAnimation Models (SketchDiT + DGLM)
+- Download from: [HuggingFace](https://huggingface.co/CNcreator0331/LongAnimation/tree/main)
+- Place in: `pretrained_weights/longanimation/`
+
+### Quick Setup Commands:
+```bash
+# Create directories
+mkdir -p pretrained_weights
+
+# Download using git-lfs
+cd pretrained_weights
+git clone https://huggingface.co/THUDM/CogVideoX1.5-5B-I2V
+git clone https://huggingface.co/sy1998/Video_XL videoxl
+git clone https://huggingface.co/CNcreator0331/LongAnimation longanimation
+```
+
+**Note**: These models are large (several GB each). Ensure sufficient storage.
+"""
+
+class LongAnimationProcessor:
+    def __init__(self):
+        self.models_loaded = False
+        
+    def load_models(self):
+        """Load all required models"""
+        if self.models_loaded:
+            return True
+            
+        try:
+            missing = check_models()
+            if missing:
+                return False
+            
+            print("Models would be loaded here in production")
+            self.models_loaded = True
+            return True
+            
+        except Exception as e:
+            print(f"Error loading models: {e}")
+            return False
+
+processor = LongAnimationProcessor()
+
+def extract_lineart_from_video(video_path):
+    """Extract lineart frames from input video"""
+    frames = []
+    cap = cv2.VideoCapture(video_path)
+    
+    frame_count = 0
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+            
+        # Convert to grayscale for lineart effect
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        edges = cv2.Canny(gray, 50, 150)
+        pil_image = Image.fromarray(edges)
+        frames.append(pil_image)
+        
+        frame_count += 1
+        if frame_count >= 100:  # Limit for demo
+            break
+    
+    cap.release()
+    return frames
+
+def process_animation(character_design, lineart_sequence, video_length, guidance_scale, num_inference_steps, seed):
+    """Main processing function for LongAnimation"""
+    
+    # Check models
+    missing = check_models()
+    if missing:
+        error_msg = "### ❌ Missing Model Files\\n\\n"
+        error_msg += "The following models are required but not found:\\n"
+        for m in missing:
+            error_msg += f"- {m}\\n"
+        error_msg += "\\n" + download_models_guide()
+        return None, error_msg
+    
+    # Validate inputs
+    if character_design is None:
+        return None, "Please upload a character design image"
+    
+    if lineart_sequence is None:
+        return None, "Please upload a lineart sequence (video or images)"
+    
+    try:
+        # Demo processing
+        output_frames = []
+        
+        # For demo, create a simple visualization
+        result = Image.new('RGB', (512, 512), (255, 255, 255))
+        
+        status = f"""✅ Demo Mode Active
+
+**Input Received:**
+- Character Design: ✓
+- Lineart Sequence: ✓
+- Video Length: {video_length} frames
+- Guidance Scale: {guidance_scale}
+- Inference Steps: {num_inference_steps}
+- Seed: {seed}
+
+**Note:** This is a demo visualization. For actual animation generation:
+1. Add the required model files
+2. Ensure GPU is available (currently using {device})
+3. The full pipeline will generate color-consistent animations
+
+Original repository: ''' + repo_url + '''
+"""
+        
+        return result, status
+        
+    except Exception as e:
+        return None, f"Error during processing: {str(e)}"
+
+# Gradio Interface
+with gr.Blocks(title="LongAnimation", theme=gr.themes.Soft()) as demo:
+    gr.Markdown("""
+    # 🎬 LongAnimation: Long Animation Generation with Dynamic Global-Local Memory
+    
+    <div style="text-align: center;">
+        <a href="https://cn-makers.github.io/long_animation_web/" target="_blank">[Demo Page]</a> •
+        <a href="https://arxiv.org/abs/2507.01945" target="_blank">[Paper]</a> •
+        <a href="''' + repo_url + '''" target="_blank">[GitHub]</a>
+    </div>
+    
+    Generate long, color-consistent animations from lineart sequences and character designs.
+    This method uses Dynamic Global-Local Memory (DGLM) to maintain color consistency across long sequences.
+    """)
+    
+    # Model status check
+    missing_models = check_models()
+    if missing_models:
+        gr.Markdown("""
+        ### ⚠️ Model Files Required
+        
+        Some model files are missing. Please see the setup instructions below.
+        """)
+    else:
+        gr.Markdown("### ✅ All models are ready!")
+    
+    with gr.Row():
+        with gr.Column(scale=1):
+            gr.Markdown("### 🎨 Input Settings")
+            
+            character_design = gr.Image(
+                label="Character Design",
+                type="pil",
+                elem_id="character_design"
+            )
+            
+            lineart_sequence = gr.File(
+                label="Lineart Sequence",
+                file_types=["video", "image"],
+                elem_id="lineart_input"
+            )
+            
+            with gr.Accordion("Advanced Settings", open=False):
+                video_length = gr.Slider(
+                    minimum=1,
+                    maximum=100,
+                    value=14,
+                    step=1,
+                    label="Video Length (frames)"
+                )
+                
+                guidance_scale = gr.Slider(
+                    minimum=1.0,
+                    maximum=20.0,
+                    value=7.5,
+                    step=0.5,
+                    label="Guidance Scale"
+                )
+                
+                num_inference_steps = gr.Slider(
+                    minimum=10,
+                    maximum=100,
+                    value=50,
+                    step=5,
+                    label="Inference Steps"
+                )
+                
+                seed = gr.Number(
+                    label="Seed",
+                    value=42
+                )
+            
+            generate_btn = gr.Button("🎬 Generate Animation", variant="primary", size="lg")
+        
+        with gr.Column(scale=1):
+            gr.Markdown("### 🎥 Output")
+            
+            output_video = gr.Image(label="Generated Animation", elem_id="output_video")
+            output_status = gr.Markdown(elem_id="status")
+    
+    # Model setup instructions
+    with gr.Accordion("📥 Model Setup Instructions", open=bool(missing_models)):
+        gr.Markdown(download_models_guide())
+    
+    # Technical details
+    with gr.Accordion("📚 Technical Details", open=False):
+        gr.Markdown("""
+        ### How LongAnimation Works:
+        
+        1. **SketchDiT**: Extracts hybrid reference features
+        2. **DGLM**: Maintains long-term color consistency
+        3. **Color Consistency Reward**: Refines colors
+        4. **CogVideoX-1.5**: Generates final animation
+        
+        ### Citation:
+        ```bibtex
+        @misc{chen2025longanimation,
+            title={LongAnimation: Long Animation Generation with Dynamic Global-Local Memory},
+            author={Nan Chen and Mengqi Huang and Yihao Meng and Zhendong Mao},
+            year={2025},
+            eprint={2507.01945},
+            archivePrefix={arXiv}
+        }
+        ```
+        """)
+    
+    # Event handlers
+    generate_btn.click(
+        fn=process_animation,
+        inputs=[
+            character_design,
+            lineart_sequence,
+            video_length,
+            guidance_scale,
+            num_inference_steps,
+            seed
+        ],
+        outputs=[output_video, output_status]
+    )
+
+# Launch the app
+if __name__ == "__main__":
+    print(f"PyTorch version: {torch.__version__}")
+    print(f"CUDA available: {torch.cuda.is_available()}")
+    if torch.cuda.is_available():
+        print(f"CUDA device: {torch.cuda.get_device_name(0)}")
+    
+    demo.launch()
+'''
+    
+    requirements = """gradio>=5.35.0
+torch>=2.0.0
+torchvision>=0.15.0
+opencv-python>=4.8.0
+numpy>=1.24.0
+Pillow>=10.0.0
+tqdm
+einops
+accelerate
+omegaconf
+scipy
+scikit-image
+matplotlib
+imageio
+imageio-ffmpeg
+huggingface-hub"""
     
     return {
         "app_py": app_code,
-        "requirements_txt": "\n".join(requirements),
-        "summary": f"Smart template created for {repo_name} based on repository analysis"
+        "requirements_txt": requirements,
+        "summary": "LongAnimation interface with complete model management and demo functionality"
     }
 
 # ========== 메인 배포 함수 (개선됨) ========== #
