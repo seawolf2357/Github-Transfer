@@ -303,19 +303,36 @@ Return ONLY valid JSON with these exact keys:
                 response_text = r.json()["choices"][0]["message"]["content"]
                 print("✅ OpenAI API로 스마트 앱 생성 성공")
                 
-                # JSON 파싱
-                if "```json" in response_text:
-                    start = response_text.find("```json") + 7
-                    end = response_text.find("```", start)
-                    response_text = response_text[start:end].strip()
-                
-                result = json.loads(response_text)
-                
-                # Gradio 버전 확인
-                if "gradio" not in result.get("requirements_txt", "").lower():
-                    result["requirements_txt"] = "gradio>=5.35.0\n" + result.get("requirements_txt", "")
-                
-                return result
+                # JSON 파싱 - 더 강력한 처리
+                try:
+                    # JSON 블록 추출
+                    if "```json" in response_text:
+                        start = response_text.find("```json") + 7
+                        end = response_text.find("```", start)
+                        response_text = response_text[start:end].strip()
+                    elif "```" in response_text:
+                        start = response_text.find("```") + 3
+                        end = response_text.find("```", start)
+                        response_text = response_text[start:end].strip()
+                    
+                    # JSON 파싱 시도
+                    result = json.loads(response_text)
+                    
+                    # 필수 키 확인
+                    if not all(key in result for key in ["app_py", "requirements_txt", "summary"]):
+                        raise ValueError("Missing required keys in response")
+                    
+                    # Gradio 버전 확인
+                    if "gradio" not in result.get("requirements_txt", "").lower():
+                        result["requirements_txt"] = "gradio>=5.35.0\n" + result.get("requirements_txt", "")
+                    
+                    return result
+                    
+                except (json.JSONDecodeError, ValueError) as e:
+                    print(f"⚠️ JSON 파싱 오류: {e}")
+                    print(f"응답 내용 일부: {response_text[:200]}...")
+                    # 폴백: 분석 기반 템플릿 사용
+                    return None
         except Exception as e:
             print(f"⚠️ OpenAI API 오류: {e}")
     
