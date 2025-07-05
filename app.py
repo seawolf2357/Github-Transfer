@@ -1239,6 +1239,8 @@ pinned: false
         
         if not space_created:
             raise Exception("Failed to create space")
+        
+        # Check folder size
         except Exception as e:
             yield f"⚠️ Warning during space creation: {str(e)}"
             # 계속 진행하지 않고 오류 발생
