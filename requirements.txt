@@ -2,3 +2,7 @@ gradio
 requests
 gitpython
 huggingface_hub
+
+GitPython
+python-slugify
+uuid
