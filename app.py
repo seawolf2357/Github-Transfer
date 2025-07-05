@@ -461,17 +461,108 @@ GitHub URL 형식으로 입력해주세요.
 - 기존 Space를 삭제하거나
 - 다른 Repository를 선택하세요"""
         
-        elif "429" in error_msg or "rate-limited" in error_msg.lower():
-            return """### ⚠️ Rate Limit 초과
+        elif "429" in error_msg or "rate-limited" in error_msg.lower() or "Rate limit" in error_msg:
+            # Space 이름 생성
+            repo_name = Path(repo_url.rstrip("/")).name.lower()
+            repo_name = repo_name.replace(".", "-").replace("_", "-")[:32]
+            
+            # 사용자 이름 가져오기
+            try:
+                api = HfApi(token=hf_token)
+                user_info = api.whoami()
+                user = user_info["name"]
+                space_id = f"{user}/{repo_name}-space"
+                space_url = f"https://huggingface.co/spaces/{space_id}"
+            except:
+                space_url = "https://huggingface.co/new-space"
+            
+            return f"""### ⚠️ Rate Limit 초과
 
 HuggingFace API 사용 한도를 초과했습니다.
 
-**해결 방법:**
-1. **1시간 후 재시도** - 자동으로 제한이 해제됩니다
-2. **수동 업로드** - Space를 직접 생성하고 파일 업로드
-3. **지원팀 문의** - website@huggingface.co
+**🚀 대체 방법 - 수동 배포:**
 
-**팁:** 새 사용자는 시간이 지남에 따라 한도가 증가합니다."""
+1. **Space 생성하기**
+   - [새 Space 만들기]({space_url}) 클릭
+   - Space 이름: `{repo_name}-space` (또는 원하는 이름)
+   - SDK: **Gradio** 선택
+   - Create Space 클릭
+
+2. **파일 업로드하기**
+   - Space의 **Files** 탭 클릭
+   - **+ Add file** → **Upload files** 클릭
+   - 아래 필수 파일들 업로드:
+
+**📄 필수 파일 내용 (복사해서 사용):**
+
+<details>
+<summary><b>README.md</b> (클릭해서 펼치기)</summary>
+
+```markdown
+---
+title: {repo_name.replace("-", " ").title()}
+emoji: 🚀
+colorFrom: blue
+colorTo: green
+sdk: gradio
+sdk_version: "5.35.0"
+app_file: app.py
+pinned: false
+---
+
+# {repo_name.replace("-", " ").title()}
+
+Deployed from: {repo_url}
+```
+</details>
+
+<details>
+<summary><b>app.py</b> (클릭해서 펼치기)</summary>
+
+```python
+import gradio as gr
+
+def main():
+    return f\"\"\"
+    # Welcome to {repo_name.replace("-", " ").title()}
+    
+    This Space was created from: {repo_url}
+    
+    Please edit this app.py file to add your Gradio interface.
+    \"\"\"
+
+demo = gr.Interface(
+    fn=main,
+    inputs=None,
+    outputs="markdown",
+    title="{repo_name.replace("-", " ").title()}",
+    description="Edit app.py to customize this Space"
+)
+
+if __name__ == "__main__":
+    demo.launch()
+```
+</details>
+
+<details>
+<summary><b>requirements.txt</b> (클릭해서 펼치기)</summary>
+
+```
+gradio>=5.35.0
+```
+</details>
+
+3. **GitHub 파일 복사** (선택사항)
+   - GitHub repo의 파일들을 다운로드
+   - Space에 드래그 앤 드롭으로 업로드
+
+**⏰ 자동 배포 재시도:**
+- 1시간 후에 다시 이 도구를 사용하세요
+- 또는 내일 다시 시도하면 한도가 리셋됩니다
+
+**💡 팁:** 
+- 새 사용자는 처음에 제한이 있지만 시간이 지나면 한도가 증가합니다
+- 한 번에 너무 많은 Space를 만들지 마세요"""
         
         else:
             return f"""### ❌ 배포 오류
