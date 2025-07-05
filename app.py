@@ -682,19 +682,14 @@ def main_function(input_data):
     **Processed successfully!**
     
     Input received: {input_data}
-    
-    This is a template. Please implement the actual functionality from the repository.
-    '''
-    
     # analysis가 있으면 추가 정보 포함
     if analysis and analysis.get('entry_points'):
-        result += f'''
+        result += f"""
+
+**Repository Files Available:**
+{chr(10).join('- ' + f for f in analysis.get('entry_points', [])[:5])}"""
     
-    **Repository Files Available:**
-    {chr(10).join('- ' + f for f in analysis.get('entry_points', [])[:5])}
-    '''
-    
-    result += '"""'
+    return result
     
     return result
 
