@@ -234,11 +234,18 @@ Your task is to generate a complete, working Gradio interface that demonstrates 
 
 CRITICAL REQUIREMENTS:
 1. The app.py must be FULLY FUNCTIONAL and runnable
-2. Import all necessary modules from the repository
-3. Create intuitive UI components for the main features
-4. Handle errors gracefully
-5. Include helpful descriptions and examples
-6. Always use gradio>=5.35.0
+2. DO NOT use 'from agent import' or any repository-specific imports that won't exist
+3. Only import from standard libraries or pip-installable packages
+4. Create intuitive UI components for the main features
+5. Handle errors gracefully
+6. Include helpful descriptions and examples
+7. Always use gradio>=5.35.0
+
+For complex projects that require specific setups (like WebAgent with Selenium), create a DEMO interface that:
+- Shows what the project does
+- Provides example inputs/outputs
+- Explains the limitations in the Space environment
+- Gives clear instructions for local setup
 
 Based on the repository analysis, create:
 1. A working Gradio interface that showcases the repository's main functionality
@@ -264,7 +271,7 @@ Return ONLY valid JSON with these exact keys:
                 "model": "gpt-4o-mini",
                 "messages": [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": f"Create a fully functional Gradio app for this repository:\n\n{context[:8000]}"}
+                    {"role": "user", "content": f"Create a fully functional Gradio app for this repository. IMPORTANT: Do not use 'from agent import' or any local imports that won't exist in the deployed environment. Only use standard libraries and pip-installable packages:\n\n{context[:8000]}"}
                 ],
                 "temperature": 0.3,
                 "max_tokens": 4000
@@ -348,6 +355,10 @@ def create_smart_template(repo_url: str, analysis: Dict) -> Dict:
     
     repo_name = Path(repo_url.rstrip("/")).name
     description = analysis.get("description", "A project deployed from GitHub")
+    
+    # WebAgent 특별 처리
+    if "webagent" in repo_name.lower() or "web-agent" in repo_name.lower():
+        return create_webagent_template(repo_url, repo_name, description, analysis)
     
     # 의존성 기반 앱 타입 결정
     deps = " ".join(analysis.get("dependencies", []))
