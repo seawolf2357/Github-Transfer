@@ -386,34 +386,37 @@ def create_smart_template(repo_url: str, analysis: Dict) -> Dict:
     """분석 결과를 바탕으로 스마트한 기본 템플릿 생성"""
     
     repo_name = Path(repo_url.rstrip("/")).name
-    description = analysis.get("description", "A project deployed from GitHub")
+    description = analysis.get("description", "A project deployed from GitHub") if analysis else "A project deployed from GitHub"
     
     # WebAgent 특별 처리
     if "webagent" in repo_name.lower() or "web-agent" in repo_name.lower():
         return create_webagent_template(repo_url, repo_name, description, analysis)
     
     # 의존성 기반 앱 타입 결정
-    deps = " ".join(analysis.get("dependencies", []))
+    deps = " ".join(analysis.get("dependencies", [])) if analysis else ""
     has_ml = any(lib in deps for lib in ["torch", "tensorflow", "transformers", "scikit-learn"])
     has_cv = any(lib in deps for lib in ["cv2", "PIL", "pillow", "opencv"])
     has_nlp = any(lib in deps for lib in ["transformers", "nltk", "spacy"])
     has_audio = any(lib in deps for lib in ["librosa", "soundfile", "pyaudio"])
     
     # 모델 파일이 필요한 프로젝트 확인
-    needs_models = len(analysis.get("model_files", [])) > 0 or \
+    needs_models = (analysis and len(analysis.get("model_files", [])) > 0) or \
                    "animation" in repo_name.lower() or \
                    "stable-diffusion" in repo_name.lower() or \
                    "model" in repo_name.lower()
     
     # 기본 requirements
     requirements = ["gradio>=5.35.0"]
-    if analysis.get("dependencies"):
+    if analysis and analysis.get("dependencies"):
         requirements.extend(analysis["dependencies"][:10])  # 주요 의존성만
     
     # 앱 타입별 템플릿 생성
     if needs_models and (has_cv or "animation" in repo_name.lower()):
         # 모델이 필요한 CV/Animation 앱
-        model_files_json = json.dumps(analysis.get("model_files", [])[:5]) if analysis else "[]"
+        model_files_list = []
+        if analysis and analysis.get("model_files"):
+            model_files_list = analysis.get("model_files", [])[:5]
+        model_files_json = json.dumps(model_files_list)
         
         app_code = f'''import gradio as gr
 import os
@@ -837,6 +840,8 @@ def deploy(repo_url: str, hf_token: str, private: bool = False) -> str:
             app_content = template["app_py"]
             requirements_content = template["requirements_txt"]
             print(f"✅ {template.get('summary', 'Template created')}")
+        
+        # analysis를 deploy 함수 전체에서 사용할 수 있도록 보장
         
         # README.md 생성
         readme_content = f"""---
