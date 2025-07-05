@@ -1251,85 +1251,45 @@ pinned: false
         file_count = sum(len(files) for _, _, files in os.walk(folder))
         yield f"📁 Total files to upload: {file_count}"
         
-        # Upload to HuggingFace with better error handling
-        max_retries = 3
-        retry_count = 0
-        upload_success = False
-        
-        while retry_count < max_retries and not upload_success:
-            try:
-                if retry_count > 0:
-                    yield f"   🔄 Retry attempt {retry_count}/{max_retries}"
-                    import time
-                    time.sleep(3)  # 재시도 전 대기
+        # Upload to HuggingFace
+        try:
+            if folder_size > 500:  # If larger than 500MB, use upload_large_folder
+                yield "📤 Uploading large folder to Hugging Face (this may take several minutes)..."
+                api.upload_large_folder(
+                    folder_path=folder,
+                    repo_id=repo_id,
+                    repo_type="space",
+                    token=hf_token,
+                    allow_patterns=None,
+                    ignore_patterns=["*.pyc", "__pycache__", ".git*", ".DS_Store"]
+                )
+            else:
+                yield "📤 Uploading to Hugging Face..."
+                api.upload_folder(
+                    folder_path=folder,
+                    repo_id=repo_id,
+                    repo_type="space",
+                    token=hf_token,
+                    allow_patterns=None,
+                    ignore_patterns=["*.pyc", "__pycache__", ".git*", ".DS_Store"]
+                )
+            
+            yield "✅ Upload completed successfully"
+            
+        except Exception as upload_error:
+            # If upload fails, try to give more specific error info
+            error_msg = str(upload_error)
+            if "LFS pointer" in error_msg:
+                yield "❌ Upload failed due to remaining LFS pointer files"
+                yield "🔍 Searching for remaining LFS pointers..."
                 
-                if folder_size > 500:  # If larger than 500MB, use upload_large_folder
-                    yield "📤 Uploading large folder to Hugging Face (this may take several minutes)..."
-                    api.upload_large_folder(
-                        folder_path=folder,
-                        repo_id=repo_id,
-                        repo_type="space",
-                        token=hf_token,
-                        allow_patterns=None,
-                        ignore_patterns=["*.pyc", "__pycache__", ".git*", ".DS_Store"]
-                    )
-                else:
-                    yield "📤 Uploading to Hugging Face..."
-                    api.upload_folder(
-                        folder_path=folder,
-                        repo_id=repo_id,
-                        repo_type="space",
-                        token=hf_token,
-                        allow_patterns=None,
-                        ignore_patterns=["*.pyc", "__pycache__", ".git*", ".DS_Store"]
-                    )
-                
-                upload_success = True
-                yield "   ✅ Upload completed successfully"
-                
-            except Exception as upload_error:
-                retry_count += 1
-                error_msg = str(upload_error)
-                
-                if "404" in error_msg:
-                    yield f"   ❌ Space not found. Attempting to recreate..."
-                    # Space가 없으면 다시 생성 시도
-                    try:
-                        api.create_repo(
-                            repo_id=repo_id,
-                            repo_type="space",
-                            space_sdk=sdk_type,
-                            exist_ok=True,
-                            token=hf_token,
-                            private=False
-                        )
-                        yield f"   ✅ Space recreated"
-                        continue  # 재시도
-                    except Exception as recreate_error:
-                        yield f"   ❌ Failed to recreate space: {str(recreate_error)}"
-                        raise
-                
-                elif "LFS pointer" in error_msg:
-                    yield "   ❌ Upload failed due to remaining LFS pointer files"
-                    yield "   🔍 Searching for remaining LFS pointers..."
-                    
-                    # Do another scan for LFS files
-                    for root, dirs, files in os.walk(folder):
-                        for file in files:
-                            filepath = os.path.join(root, file)
-                            if is_lfs_pointer_file(filepath):
-                                yield f"     Found LFS pointer: {filepath.replace(folder + os.sep, '')}"
-                    raise upload_error
-                
-                elif retry_count < max_retries:
-                    yield f"   ⚠️ Upload failed: {error_msg[:200]}..."
-                    yield f"   Will retry in 3 seconds..."
-                else:
-                    yield f"   ❌ Upload failed after {max_retries} attempts"
-                    raise upload_error
-        
-        if not upload_success:
-            raise Exception("Upload failed after all retries")
+                # Do another scan for LFS files
+                for root, dirs, files in os.walk(folder):
+                    for file in files:
+                        filepath = os.path.join(root, file)
+                        if is_lfs_pointer_file(filepath):
+                            yield f"  Found LFS pointer: {filepath.replace(folder + os.sep, '')}"
+            raise upload_error
         except Exception as upload_error:
             # If upload fails, try to give more specific error info
             error_msg = str(upload_error)
