@@ -1128,9 +1128,6 @@ To use GPU on this Space:
                         except Exception as e:
                             yield f"⚠️ Could not update README with GPU guide: {str(e)}"
                     
-            except Exception as e:
-                yield f"⚠️ Could not optimize requirements.txt: {str(e)}"
-        
         # Remove .git directory to save space and avoid issues
         git_dir = os.path.join(folder, '.git')
         if os.path.exists(git_dir):
