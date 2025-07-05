@@ -146,7 +146,7 @@ def generate_gradio_app(context: str) -> Dict:
 
 # ========== 메인 배포 함수 ========== #
 def deploy(repo_url: str, hf_token: str, private: bool = False) -> str:
-    """레포지토리를 Gradio Space로 배포 (Git 없이 API만 사용)"""
+    """레포지토리를 Gradio Space로 배포 (저장소 내용 그대로 복사)"""
     
     # 토큰 정리
     hf_token = hf_token.strip()
@@ -186,61 +186,76 @@ def deploy(repo_url: str, hf_token: str, private: bool = False) -> str:
         if "already exists" not in str(e):
             raise
     
-    # 메타데이터 수집 (선택적)
-    print("\n🔍 레포지토리 정보 수집 중...")
-    context = f"Repository URL: {repo_url}\n\n"
-    
-    # Brave Search (선택적)
-    if os.getenv("BAPI_TOKEN"):
-        search_results = brave_search_repo(repo_url)
-        if search_results:
-            context += f"Search Results:\n{json.dumps(search_results[:3], indent=2)}\n\n"
-    
-    # AI로 앱 생성 시도
-    print("\n🤖 Gradio 앱 생성 중...")
-    ai_result = generate_gradio_app(context)
-    
-    if ai_result and "app_py" in ai_result:
-        # AI 생성 성공
-        app_code = ai_result["app_py"]
-        requirements = ai_result.get("requirements_txt", "gradio>=5.35.0")
-        summary = ai_result.get("summary", "AI-generated Gradio app")
-    else:
-        # 기본 템플릿 사용
-        print("ℹ️ 기본 템플릿을 사용합니다.")
-        app_code = f'''import gradio as gr
+    with tempfile.TemporaryDirectory() as work_dir:
+        work_path = Path(work_dir)
+        
+        # 원본 레포지토리 클론
+        print("\n📥 레포지토리 클론 중...")
+        src_path = work_path / "source"
+        
+        try:
+            import git
+            git.Repo.clone_from(repo_url, src_path, depth=1)
+            print("✅ 레포지토리 클론 완료")
+        except Exception as e:
+            print(f"❌ 레포 클론 실패: {e}")
+            raise
+        
+        # Space에 업로드할 파일들 준비
+        print("\n🔍 레포지토리 파일 분석 중...")
+        
+        # 기본 Gradio app.py가 있는지 확인
+        has_app_py = (src_path / "app.py").exists()
+        has_gradio_app = False
+        
+        # Gradio 관련 파일 찾기
+        gradio_files = []
+        for pattern in ["*gradio*.py", "*demo*.py", "*interface*.py", "*ui*.py"]:
+            gradio_files.extend(src_path.glob(pattern))
+        
+        # requirements.txt 확인
+        has_requirements = (src_path / "requirements.txt").exists()
+        requirements_content = ""
+        
+        if has_requirements:
+            requirements_content = (src_path / "requirements.txt").read_text(encoding="utf-8")
+            # Gradio 버전 확인 및 업데이트
+            if "gradio" not in requirements_content.lower():
+                requirements_content += "\ngradio>=5.35.0"
+            else:
+                # 기존 gradio 버전을 5.35.0으로 업데이트
+                import re
+                requirements_content = re.sub(
+                    r'gradio[>=<~=]*[\d.]*',
+                    'gradio>=5.35.0',
+                    requirements_content,
+                    flags=re.IGNORECASE
+                )
+        else:
+            # requirements.txt가 없으면 기본 생성
+            requirements_content = "gradio>=5.35.0\n"
+        
+        # README.md 확인 및 Space용으로 수정
+        readme_path = src_path / "README.md"
+        if readme_path.exists():
+            readme_content = readme_path.read_text(encoding="utf-8", errors="ignore")
+            # YAML 헤더가 없으면 추가
+            if not readme_content.startswith("---"):
+                yaml_header = f"""---
+title: {repo_name.replace("-", " ").title()}
+emoji: 🚀
+colorFrom: blue
+colorTo: green
+sdk: gradio
+sdk_version: 5.35.0
+app_file: app.py
+pinned: false
+---
 
-def main(text):
-    return f"Hello! You entered: {{text}}\\n\\nThis Space was created from: {repo_url}"
-
-# Create the Gradio interface
-demo = gr.Interface(
-    fn=main,
-    inputs=gr.Textbox(
-        label="Input",
-        placeholder="Enter some text here...",
-        lines=3
-    ),
-    outputs=gr.Textbox(
-        label="Output",
-        lines=3
-    ),
-    title="{repo_name} Demo",
-    description="This Space was auto-generated. Please edit app.py to add your custom functionality!",
-    examples=[
-        ["Hello, Gradio!"],
-        ["Test input"],
-    ]
-)
-
-if __name__ == "__main__":
-    demo.launch()
-'''
-        requirements = "gradio>=5.35.0"
-        summary = "Basic Gradio template - please customize!"
-    
-    # README 생성
-    readme_content = f"""---
+"""
+                readme_content = yaml_header + readme_content
+        else:
+            readme_content = f"""---
 title: {repo_name.replace("-", " ").title()}
 emoji: 🚀
 colorFrom: blue
@@ -253,45 +268,107 @@ pinned: false
 
 # {repo_name.replace("-", " ").title()}
 
-Automatically deployed from: {repo_url}
-
-## Summary
-{summary}
-
-## How to customize
-1. Go to the Files tab
-2. Click on `app.py`
-3. Edit the code to add your functionality
-4. Commit changes
-
----
-*Created by HF Space Auto-Deployer*
+Deployed from: {repo_url}
 """
+        
+        # 파일 업로드
+        print("\n📤 Space에 파일 업로드 중...")
+        
+        # 업로드할 파일 목록 생성 (모든 파일 복사)
+        files_to_upload = []
+        
+        # .git 폴더를 제외한 모든 파일 복사
+        for file_path in src_path.rglob("*"):
+            if file_path.is_file() and ".git" not in str(file_path):
+                relative_path = file_path.relative_to(src_path)
+                
+                # 대용량 파일 필터링 (100MB 이상)
+                if file_path.stat().st_size > 100 * 1024 * 1024:
+                    print(f"  ⚠️ 큰 파일 건너뜀: {relative_path} ({file_path.stat().st_size / 1024 / 1024:.1f}MB)")
+                    continue
+                
+                files_to_upload.append((str(relative_path), file_path))
+        
+        # app.py가 없고 Gradio 파일도 없으면 기본 app.py 생성
+        if not has_app_py and not gradio_files:
+            print("  ⚠️ app.py가 없어 기본 템플릿 생성")
+            app_content = f'''import gradio as gr
+
+def main():
+    return f"""
+    # {repo_name.replace("-", " ").title()}
     
-    # 파일 업로드
-    print("\n📤 파일 업로드 중...")
+    This Space was deployed from: {repo_url}
     
-    files_to_upload = [
-        ("app.py", app_code),
-        ("requirements.txt", requirements),
-        ("README.md", readme_content)
-    ]
+    The original repository doesn't contain a Gradio app.
+    Please create an app.py file with your Gradio interface.
     
-    for filename, content in files_to_upload:
-        try:
-            print(f"  📄 Uploading {filename}...")
-            api.upload_file(
-                path_or_fileobj=content.encode("utf-8"),
-                path_in_repo=filename,
-                repo_id=space_id,
-                repo_type="space",
-                commit_message=f"Add {filename}"
-            )
-        except Exception as e:
-            print(f"  ❌ {filename} 업로드 실패: {e}")
-            raise
+    ## Repository Structure
+    Check the Files tab to see all uploaded files from the repository.
+    """
+
+demo = gr.Interface(
+    fn=main,
+    inputs=None,
+    outputs="markdown",
+    title=f"{repo_name.replace("-", " ").title()} - Deployed from GitHub",
+    description="Please edit app.py to add your Gradio interface."
+)
+
+if __name__ == "__main__":
+    demo.launch()
+'''
+            # app.py를 파일 목록 맨 앞에 추가
+            files_to_upload.insert(0, ("app.py", app_content))
+        
+        # requirements.txt 업데이트
+        files_to_upload.insert(0, ("requirements.txt", requirements_content))
+        
+        # README.md 업데이트
+        files_to_upload.insert(0, ("README.md", readme_content))
+        
+        # 모든 파일 업로드
+        uploaded_count = 0
+        for file_info in files_to_upload:
+            try:
+                if isinstance(file_info[1], str):
+                    # 문자열 컨텐츠
+                    path_in_repo = file_info[0]
+                    content = file_info[1]
+                else:
+                    # 파일 경로
+                    path_in_repo = file_info[0]
+                    file_path = file_info[1]
+                    
+                    # 텍스트 파일인지 바이너리 파일인지 확인
+                    try:
+                        content = file_path.read_text(encoding="utf-8")
+                    except:
+                        # 바이너리 파일
+                        content = file_path.read_bytes()
+                
+                print(f"  📄 Uploading {path_in_repo}...")
+                
+                # 디렉토리 구조 유지하며 업로드
+                api.upload_file(
+                    path_or_fileobj=content if isinstance(content, bytes) else content.encode("utf-8"),
+                    path_in_repo=path_in_repo,
+                    repo_id=space_id,
+                    repo_type="space",
+                    commit_message=f"Add {path_in_repo}"
+                )
+                uploaded_count += 1
+                
+            except Exception as e:
+                print(f"  ❌ {path_in_repo} 업로드 실패: {e}")
+                # 중요 파일이 아니면 계속 진행
+                if path_in_repo not in ["app.py", "requirements.txt", "README.md"]:
+                    continue
+                else:
+                    raise
+        
+        print(f"\n✅ 총 {uploaded_count}개 파일 업로드 완료!")
     
-    print("\n✅ 배포 완료!")
     return f"https://huggingface.co/spaces/{space_id}"
 
 # ========== Gradio UI ========== #
