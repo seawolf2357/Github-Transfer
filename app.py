@@ -1,33 +1,4 @@
-# 추가 버전 검증 및 수정
-                validated_deps = []
-                problematic_versions = {
-                    "opencv-python": {
-                        "4.10.0": "4.10.0.84",
-                        "4.10": "4.10.0.84",
-                        "4.9.0": "4.9.0.80",
-                        "4.8.0": "4.8.0.76"
-                    },
-                    "pillow": {
-                        "10.0": "10.0.0",
-                        "9.5": "9.5.0"
-                    }
-                }
-                
-                for dep in regular_deps:
-                    pkg_name = dep.split("==")[0].split(">=")[0].strip()
-                    if pkg_name in problematic_versions and "==" in dep:
-                        version = dep.split("==")[1].strip()
-                        if version in problematic_versions[pkg_name]:
-                            new_version = problematic_versions[pkg_name][version]
-                            new_dep = f"{pkg_name}>={new_version}"
-                            validated_deps.append(new_dep)
-                            yield f"   → Fixed version: {dep} → {new_dep}"
-                        else:
-                            validated_deps.append(dep)
-                    else:
-                        validated_deps.append(dep)
-                
-                regular_deps = validated_depsimport gradio as gr
+import gradio as gr
 from huggingface_hub import HfApi, create_repo
 from git import Repo
 import uuid 
@@ -984,11 +955,40 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                 
                 # 2. 일반 의존성
                 if regular_deps:
+                    # 추가 버전 검증 및 수정
+                    validated_deps = []
+                    problematic_versions = {
+                        "opencv-python": {
+                            "4.10.0": "4.10.0.84",
+                            "4.10": "4.10.0.84",
+                            "4.9.0": "4.9.0.80",
+                            "4.8.0": "4.8.0.76"
+                        },
+                        "pillow": {
+                            "10.0": "10.0.0",
+                            "9.5": "9.5.0"
+                        }
+                    }
+                    
+                    for dep in regular_deps:
+                        pkg_name = dep.split("==")[0].split(">=")[0].strip()
+                        if pkg_name in problematic_versions and "==" in dep:
+                            version = dep.split("==")[1].strip()
+                            if version in problematic_versions[pkg_name]:
+                                new_version = problematic_versions[pkg_name][version]
+                                new_dep = f"{pkg_name}>={new_version}"
+                                validated_deps.append(new_dep)
+                                yield f"   → Fixed version: {dep} → {new_dep}"
+                            else:
+                                validated_deps.append(dep)
+                        else:
+                            validated_deps.append(dep)
+                    
                     new_lines.append("# Core dependencies")  
                     # opencv-python 중복 제거 확인
                     deduped_regular = []
                     seen = set()
-                    for dep in sorted(regular_deps):
+                    for dep in sorted(validated_deps):
                         pkg_name = dep.split("==")[0].split(">=")[0].split("<=")[0].split(">")[0].split("<")[0].split("~=")[0].split("[")[0].strip()
                         if pkg_name not in seen:
                             deduped_regular.append(dep)
