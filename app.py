@@ -253,10 +253,20 @@ For complex projects that require specific setups (like WebAgent with Selenium),
 - Gives clear instructions for local setup
 
 Based on the repository analysis, create:
-1. A working Gradio interface that showcases the repository's main functionality
-2. Proper imports and initialization
-3. Error handling for missing models/files
-4. Clear instructions for users
+1. A working Gradio interface that handles missing model files gracefully
+2. Clear instructions for users on how to add required model files
+3. Model download helpers or guides when large files are needed
+4. Proper imports and initialization
+5. Error handling for missing dependencies or models
+6. Demo mode when models are not available
+7. Clear model setup instructions in the UI
+
+For projects requiring large model files:
+- Check if model files exist before using them
+- Provide clear download/upload instructions
+- Show model status in the UI
+- Offer alternative demo mode without models
+- Include model URLs or sources when available
 
 Return ONLY valid JSON with these exact keys:
 - app_py: Complete Gradio app code
@@ -372,66 +382,185 @@ def create_smart_template(repo_url: str, analysis: Dict) -> Dict:
     has_nlp = any(lib in deps for lib in ["transformers", "nltk", "spacy"])
     has_audio = any(lib in deps for lib in ["librosa", "soundfile", "pyaudio"])
     
+    # 모델 파일이 필요한 프로젝트 확인
+    needs_models = len(analysis.get("model_files", [])) > 0 or \
+                   "animation" in repo_name.lower() or \
+                   "stable-diffusion" in repo_name.lower() or \
+                   "model" in repo_name.lower()
+    
     # 기본 requirements
     requirements = ["gradio>=5.35.0"]
     if analysis.get("dependencies"):
         requirements.extend(analysis["dependencies"][:10])  # 주요 의존성만
     
     # 앱 타입별 템플릿 생성
-    if has_cv or analysis.get("model_files"):
-        # 컴퓨터 비전 앱
+    if needs_models and (has_cv or "animation" in repo_name.lower()):
+        # 모델이 필요한 CV/Animation 앱
         app_code = f'''import gradio as gr
-import numpy as np
-from PIL import Image
+import os
+import json
+from pathlib import Path
 
 # Repository: {repo_url}
 # {description}
 
-def process_image(image):
-    """이미지 처리 함수 - 실제 구현으로 교체 필요"""
+# 모델 파일 체크
+MODEL_FILES = {json.dumps(analysis.get("model_files", [])[:5])}
+REQUIRED_MODELS = [
+    "lineart_extractor/annotator/ckpts/sk_model.pth",
+    "lineart_extractor/annotator/ckpts/sk_model2.pth",
+    "inference/encoded.pt"
+]
+
+def check_models():
+    """필요한 모델 파일 확인"""
+    missing = []
+    for model in REQUIRED_MODELS:
+        if not os.path.exists(model):
+            missing.append(model)
+    return missing
+
+def download_models():
+    """모델 다운로드 가이드"""
+    return """
+    ## 📥 Model Files Required
+    
+    This application requires pre-trained model files that are too large for automatic deployment.
+    
+    **Missing model files:**
+    - `lineart_extractor/annotator/ckpts/sk_model.pth`
+    - `lineart_extractor/annotator/ckpts/sk_model2.pth`
+    - `inference/encoded.pt`
+    
+    **How to add model files:**
+    
+    1. **Option 1: Upload via Files tab**
+       - Download models from the original repository
+       - Go to Files tab in this Space
+       - Create necessary directories
+       - Upload model files to correct paths
+    
+    2. **Option 2: Use git-lfs**
+       ```bash
+       # Clone your Space
+       git clone https://huggingface.co/spaces/YOUR_SPACE
+       cd YOUR_SPACE
+       
+       # Create directories
+       mkdir -p lineart_extractor/annotator/ckpts
+       mkdir -p inference
+       
+       # Copy model files
+       # Upload using git-lfs
+       git lfs track "*.pth" "*.pt"
+       git add .
+       git commit -m "Add model files"
+       git push
+       ```
+    
+    3. **Option 3: Download from URL**
+       - Add download code in app.py
+       - Use wget or requests to fetch models
+       - Store in persistent storage
+    
+    **Original Repository:** [{repo_url}]({repo_url})
+    """
+
+def process_animation(image, style="anime", duration=2.0):
+    """애니메이션 처리 함수"""
+    # 모델 체크
+    missing = check_models()
+    if missing:
+        return None, download_models()
+    
     if image is None:
         return None, "Please upload an image"
     
-    # 여기에 실제 이미지 처리 로직 구현
-    # 예: 모델 로드, 전처리, 추론 등
+    # 여기에 실제 애니메이션 처리 로직
+    # LongAnimation의 경우 복잡한 파이프라인이 필요
     
-    # 데모용 간단한 처리
-    img_array = np.array(image)
-    processed = Image.fromarray(img_array)
+    info = f"""
+    ## Demo Mode
     
-    info = f"Image processed successfully!\\nShape: {img_array.shape}"
+    **Input received!**
+    - Style: {style}
+    - Duration: {duration}s
     
-    return processed, info
+    **Note:** Full animation generation requires:
+    1. Model files (see above)
+    2. GPU resources
+    3. Complete pipeline setup
+    
+    This is a demo interface. For full functionality:
+    - Add required model files
+    - Ensure GPU is available
+    - Implement the complete pipeline from the repository
+    """
+    
+    return image, info
 
-# Gradio 인터페이스 생성
+# Gradio 인터페이스
 with gr.Blocks(title="{repo_name}") as demo:
     gr.Markdown(f"""
-    # {repo_name.replace("-", " ").title()}
+    # 🎬 {repo_name.replace("-", " ").title()}
     
     {description}
     
     This space was created from: [{repo_url}]({repo_url})
+    
+    ⚠️ **Important**: This application requires model files that need to be manually added.
     """)
+    
+    # 모델 상태 체크
+    missing_models = check_models()
+    if missing_models:
+        gr.Markdown(f"""
+        ### ❌ Missing Model Files
+        
+        The following files are required but not found:
+        {chr(10).join(f"- `{m}`" for m in missing_models)}
+        
+        Please see the instructions below to add them.
+        """)
     
     with gr.Row():
         with gr.Column():
             input_image = gr.Image(label="Input Image", type="pil")
-            process_btn = gr.Button("Process Image", variant="primary")
+            
+            style_dropdown = gr.Dropdown(
+                choices=["anime", "cartoon", "realistic"],
+                value="anime",
+                label="Animation Style"
+            )
+            
+            duration_slider = gr.Slider(
+                minimum=0.5,
+                maximum=5.0,
+                value=2.0,
+                step=0.5,
+                label="Duration (seconds)"
+            )
+            
+            process_btn = gr.Button("🎬 Generate Animation", variant="primary")
         
         with gr.Column():
-            output_image = gr.Image(label="Output Image")
-            output_info = gr.Textbox(label="Processing Info", lines=3)
+            output_animation = gr.Image(label="Generated Animation")
+            output_info = gr.Markdown(label="Status")
     
-    # 예제 추가
+    # 모델 다운로드 가이드
+    with gr.Accordion("📥 Model Setup Guide", open=bool(missing_models)):
+        gr.Markdown(download_models())
+    
+    # 예제
     gr.Examples(
-        examples=[],  # 예제 이미지 경로 추가 가능
+        examples=[],  # 예제 이미지 경로
         inputs=input_image
     )
     
     process_btn.click(
-        fn=process_image,
-        inputs=input_image,
-        outputs=[output_image, output_info]
+        fn=process_animation,
+        inputs=[input_image, style_dropdown, duration_slider],
+        outputs=[output_animation, output_info]
     )
 
 if __name__ == "__main__":
@@ -868,20 +997,45 @@ AI가 분석한 레포지토리 특성에 따라 다음 인터페이스가 생�
         if "huggingface" in repo_name.lower() or "transformers" in repo_name.lower():
             api_requirements.append("- **HF_TOKEN**: Hugging Face 토큰 (모델 다운로드용)")
         
-        if api_requirements:
-            result_message += "\n" + "\n".join(api_requirements) + "\n"
-            result_message += """
-**API 키 설정 방법:**
-1. Space Settings → Variables and secrets
-2. 필요한 API 키 추가
-3. Space 재시작
+        # 모델 파일 필요성 체크 및 안내 추가
+        model_requirements = []
+        if analysis.get("model_files") or "animation" in repo_name.lower() or "model" in repo_name.lower():
+            model_requirements.append("""
+### 4. 모델 파일 설정 (필수)
 
-⚠️ **중요**: API 키 없이는 일부 기능이 작동하지 않을 수 있습니다.
-"""
-        else:
-            result_message += """
-이 Space는 외부 API 키가 필요하지 않습니다.
-"""
+이 Space는 대용량 모델 파일이 필요합니다:
+
+**누락된 파일들:**
+- 모델 체크포인트 파일 (.pth, .pt, .ckpt)
+- 학습된 가중치 파일
+- 설정 파일
+
+**모델 파일 추가 방법:**
+
+1. **Files 탭에서 업로드**
+   - Space의 Files 탭 클릭
+   - 필요한 디렉토리 생성
+   - 모델 파일 업로드
+
+2. **Git LFS 사용**
+   ```bash
+   git clone https://huggingface.co/spaces/YOUR_SPACE
+   cd YOUR_SPACE
+   git lfs track "*.pth" "*.pt" "*.ckpt"
+   git add .
+   git commit -m "Add model files"
+   git push
+   ```
+
+3. **자동 다운로드 코드 추가**
+   - app.py에 wget/requests 코드 추가
+   - 모델 URL에서 자동 다운로드
+
+⚠️ **중요**: 모델 파일 없이는 주요 기능이 작동하지 않습니다!
+""")
+        
+        if model_requirements:
+            result_message += "\n" + "\n".join(model_requirements) + "\n"
 
         result_message += """
 ## 🛠️ 커스터마이징
