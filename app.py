@@ -755,21 +755,13 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
     return f"https://huggingface.co/spaces/{space_id}"
 
 # ========== Gradio UI ========== #
-def launch_deploy(repo_url: str, private: bool, profile: gr.OAuthProfile | None) -> str:
+def launch_deploy(repo_url: str, private: bool) -> str:
     """Gradio UI에서 호출되는 배포 함수"""
     
-    # 토큰 가져오기
-    hf_token = None
-    
-    if profile and hasattr(profile, 'token'):
-        hf_token = profile.token
-        if hf_token:
-            hf_token = hf_token.strip()
-    
-    if not hf_token:
-        hf_token = os.environ.get("HF_TOKEN")
-        if hf_token:
-            hf_token = hf_token.strip()
+    # 토큰 가져오기 - OAuth 제거하고 환경변수만 사용
+    hf_token = os.environ.get("HF_TOKEN")
+    if hf_token:
+        hf_token = hf_token.strip()
     
     if not hf_token:
         return """### ❌ 인증 필요
@@ -881,6 +873,8 @@ def create_ui():
             env_status = []
             if os.getenv("HF_TOKEN"):
                 env_status.append("✅ HF_TOKEN")
+            else:
+                env_status.append("❌ HF_TOKEN 미설정")
             if os.getenv("OPENAI_API_KEY"):
                 env_status.append("✅ OpenAI API")
             elif os.getenv("FRIENDLI_TOKEN"):
@@ -888,7 +882,19 @@ def create_ui():
             else:
                 env_status.append("⚠️ AI API 미설정 (스마트 템플릿 사용)")
             
-            gr.Markdown(f"**환경 상태:** {' | '.join(env_status)}")
+            # HF Token 입력 안내
+            if not os.getenv("HF_TOKEN"):
+                gr.HTML("""
+                <div class="feature-box" style="background-color: #fff3cd; border-left-color: #ffc107;">
+                    <h3>⚠️ HF_TOKEN 설정 필요</h3>
+                    <p><strong>Space Settings → Variables and secrets</strong>에서 설정하세요:</p>
+                    <ol>
+                        <li><a href="https://huggingface.co/settings/tokens" target="_blank">토큰 생성 페이지</a>에서 Write 권한 토큰 생성</li>
+                        <li>Space Settings에서 <code>HF_TOKEN</code> = <code>hf_xxxxx...</code> 추가</li>
+                        <li>Space 재시작</li>
+                    </ol>
+                </div>
+                """)
             
             # 입력 필드
             with gr.Group():
