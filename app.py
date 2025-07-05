@@ -1,4 +1,8 @@
-import gradio as gr
+# gradio 버전 확인
+                has_gradio = any("gradio" in pkg for pkg in seen_packages.keys())
+                if not has_gradio:
+                    regular_deps.append("gradio>=5.35.0")
+                    seen_packages["gradio"] = "gradio>=5.35.0"import gradio as gr
 from huggingface_hub import HfApi, create_repo
 from git import Repo
 import uuid 
@@ -851,11 +855,12 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                 req_content = req_path.read_text(encoding="utf-8")
                 lines = req_content.strip().split("\n")
                 
-                # 의존성 분류
+                # 의존성 분류 및 중복 제거
                 torch_deps = []
                 git_deps = []
                 regular_deps = []
                 problem_git_deps = []  # torch가 필요한 git 의존성
+                seen_packages = {}  # 패키지명 -> 전체 의존성 매핑
                 
                 for line in lines:
                     line = line.strip()
@@ -869,13 +874,43 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                             problem_git_deps.append(line)
                         else:
                             git_deps.append(line)
-                    elif any(pkg in line.lower() for pkg in ["torch==", "torch>=", "torch~=", "torch<", "torch>", "torch[", "torch\n", "torch "]):
-                        # torch 패키지 찾기 (정확한 매칭)
-                        torch_deps.append(line)
-                    elif "torchvision" in line.lower() or "torchaudio" in line.lower():
-                        torch_deps.append(line)
                     else:
-                        regular_deps.append(line)
+                        # 패키지명 추출 (버전 지정자 제거)
+                        pkg_name = line.split("==")[0].split(">=")[0].split("<=")[0].split(">")[0].split("<")[0].split("~=")[0].split("[")[0].strip()
+                        
+                        # 중복 체크
+                        if pkg_name in seen_packages:
+                            # 이미 있는 패키지면 버전 비교
+                            existing = seen_packages[pkg_name]
+                            # 더 구체적인 버전을 선택 (== > >= > 버전 없음)
+                            if "==" in line and "==" not in existing:
+                                seen_packages[pkg_name] = line
+                            elif "==" not in existing and ">=" in line and ">=" not in existing:
+                                seen_packages[pkg_name] = line
+                            # 같은 수준이면 더 최신 버전 선택
+                            elif "==" in line and "==" in existing:
+                                try:
+                                    new_ver = line.split("==")[1]
+                                    old_ver = existing.split("==")[1]
+                                    if new_ver > old_ver:
+                                        seen_packages[pkg_name] = line
+                                except:
+                                    pass
+                        else:
+                            seen_packages[pkg_name] = line
+                
+                # 분류된 의존성으로 재구성
+                for pkg_name, dep_line in seen_packages.items():
+                    if any(t in pkg_name.lower() for t in ["torch==", "torch>=", "torch~=", "torch<", "torch>", "torch[", "torchvision", "torchaudio"]):
+                        torch_deps.append(dep_line)
+                    else:
+                        regular_deps.append(dep_line)
+                
+                # torch가 없으면 추가 (CUDA 의존성이 있는 경우)
+                torch_packages = [p for p in seen_packages.keys() if p == "torch"]
+                if not torch_packages and (problem_git_deps or any("torch" in dep for dep in git_deps)):
+                    torch_deps.append("torch>=2.0.0")
+                    yield "⚠️ Added torch dependency for git packages"
                 
                 # CPU 버전 torch로 대체 제안
                 cpu_torch_suggested = False
@@ -901,13 +936,21 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                 # 2. 일반 의존성
                 if regular_deps:
                     new_lines.append("# Core dependencies")  
-                    new_lines.extend(sorted(set(regular_deps)))
+                    # opencv-python 중복 제거 확인
+                    deduped_regular = []
+                    seen = set()
+                    for dep in sorted(regular_deps):
+                        pkg_name = dep.split("==")[0].split(">=")[0].split("<=")[0].split(">")[0].split("<")[0].split("~=")[0].split("[")[0].strip()
+                        if pkg_name not in seen:
+                            deduped_regular.append(dep)
+                            seen.add(pkg_name)
+                    new_lines.extend(deduped_regular)
                     new_lines.append("")
                 
                 # 3. 일반 git 의존성
                 if git_deps:
                     new_lines.append("# Git dependencies")
-                    new_lines.extend(git_deps)
+                    new_lines.extend(sorted(set(git_deps)))
                     new_lines.append("")
                 
                 # 문제가 되는 git 의존성은 제거하거나 주석 처리
@@ -939,13 +982,13 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                 
                 # 의존성 개수 통계
                 total_deps = len(torch_deps) + len(regular_deps) + len(git_deps) + len(problem_git_deps)
-                yield f"✅ Reorganized requirements.txt - Total {total_deps} dependencies"
+                yield f"✅ Reorganized requirements.txt - Total {total_deps} dependencies (duplicates removed)"
                 if torch_deps:
                     yield f"   - PyTorch packages: {len(torch_deps)}"
                 if regular_deps:
-                    yield f"   - Regular packages: {len(regular_deps)}"
+                    yield f"   - Regular packages: {len(set(regular_deps))}"
                 if git_deps or problem_git_deps:
-                    yield f"   - Git dependencies: {len(git_deps + problem_git_deps)}"
+                    yield f"   - Git dependencies: {len(git_deps + problem_git_deps)} ({len(problem_git_deps)} commented)"
                 
                 # pre-requirements.txt는 더 이상 필요하지 않음 (통합된 requirements.txt 사용)
                 # packages.txt도 HF Spaces 기본 환경에서는 불필요
