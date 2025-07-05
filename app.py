@@ -884,6 +884,14 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                         # 패키지명 추출 (버전 지정자 제거)
                         pkg_name = line.split("==")[0].split(">=")[0].split("<=")[0].split(">")[0].split("<")[0].split("~=")[0].split("[")[0].strip()
                         
+                        # 특별한 설치가 필요한 패키지들
+                        special_install_packages = ["pytorch3d", "torch-scatter", "torch-sparse", "torch-geometric", "tiny-cuda-nn"]
+                        
+                        if pkg_name in special_install_packages:
+                            problem_git_deps.append(f"# {line} # Requires special installation")
+                            yield f"   → Marked {pkg_name} for special handling"
+                            continue
+                        
                         # 특정 패키지의 잘못된 버전 수정
                         if pkg_name == "opencv-python":
                             if "==4.10.0" in line or "==4.10" in line:
@@ -955,6 +963,14 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                 
                 # 2. 일반 의존성
                 if regular_deps:
+                    # 특별한 설치가 필요한 패키지들
+                    special_packages = {
+                        "pytorch3d": "# pytorch3d requires special installation from https://github.com/facebookresearch/pytorch3d/blob/main/INSTALL.md",
+                        "torch-scatter": "# torch-scatter requires matching torch version",
+                        "torch-sparse": "# torch-sparse requires matching torch version",
+                        "torch-geometric": "# torch-geometric requires special installation"
+                    }
+                    
                     # 추가 버전 검증 및 수정
                     validated_deps = []
                     problematic_versions = {
@@ -970,8 +986,18 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                         }
                     }
                     
+                    skipped_packages = []
+                    
                     for dep in regular_deps:
-                        pkg_name = dep.split("==")[0].split(">=")[0].strip()
+                        pkg_name = dep.split("==")[0].split(">=")[0].split("[")[0].strip()
+                        
+                        # 특별한 설치가 필요한 패키지는 주석 처리
+                        if pkg_name in special_packages:
+                            skipped_packages.append(f"# {dep} {special_packages[pkg_name]}")
+                            yield f"   → Commented out {pkg_name} (requires special installation)"
+                            continue
+                        
+                        # 버전 수정이 필요한 패키지 처리
                         if pkg_name in problematic_versions and "==" in dep:
                             version = dep.split("==")[1].strip()
                             if version in problematic_versions[pkg_name]:
@@ -995,6 +1021,12 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                             seen.add(pkg_name)
                     new_lines.extend(deduped_regular)
                     new_lines.append("")
+                    
+                    # 특별한 설치가 필요한 패키지들을 주석으로 추가
+                    if skipped_packages:
+                        new_lines.append("# ⚠️ The following packages require special installation:")
+                        new_lines.extend(skipped_packages)
+                        new_lines.append("")
                 
                 # 3. 일반 git 의존성
                 if git_deps:
@@ -1002,21 +1034,22 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                     new_lines.extend(sorted(set(git_deps)))
                     new_lines.append("")
                 
-                # 문제가 되는 git 의존성은 제거하거나 주석 처리
+                # 문제가 되는 git 의존성과 특수 패키지는 주석 처리
                 if problem_git_deps:
                     new_lines.append("")
-                    new_lines.append("# ⚠️ CUDA-dependent git packages (commented out for CPU environment)")
-                    new_lines.append("# These packages require CUDA development environment and cannot be installed on HuggingFace Spaces")
-                    new_lines.append("# To use these, you need a local environment with CUDA toolkit installed")
+                    new_lines.append("# ⚠️ CUDA-dependent packages and special installations")
+                    new_lines.append("# These packages require special installation methods:")
+                    new_lines.append("# - pytorch3d: Install from https://github.com/facebookresearch/pytorch3d/blob/main/INSTALL.md")
+                    new_lines.append("# - CUDA packages: Require CUDA toolkit and GPU environment")
+                    new_lines.append("#")
                     for dep in problem_git_deps:
-                        new_lines.append(f"# {dep}")
-                    
-                    # 대체 안내 추가
-                    new_lines.append("")
-                    new_lines.append("# Alternative: Use pre-built wheels or CPU versions if available")
+                        if not dep.startswith("#"):
+                            new_lines.append(f"# {dep}")
+                        else:
+                            new_lines.append(dep)
                     
                     # 경고 메시지 출력
-                    yield f"⚠️ Commented out {len(problem_git_deps)} CUDA-dependent git packages (not compatible with HF Spaces)"
+                    yield f"⚠️ Commented out {len(problem_git_deps)} packages requiring special installation"
                 
                 # 빈 줄 제거하고 정리
                 final_lines = []
