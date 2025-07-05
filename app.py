@@ -1075,7 +1075,7 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                 # pre-requirements.txt는 더 이상 필요하지 않음 (통합된 requirements.txt 사용)
                 # packages.txt도 HF Spaces 기본 환경에서는 불필요
                 
-                # 대신 README에 로컬 실행 가이드 추가
+                # README.md에 로컬 실행 가이드 추가
                 if problem_git_deps:
                     readme_path = Path(folder) / "README.md"
                     if readme_path.exists():
@@ -1130,6 +1130,12 @@ To use GPU on this Space:
                     
             except Exception as e:
                 yield f"⚠️ Could not optimize requirements.txt: {str(e)}"
+        
+        # Remove .git directory to save space and avoid issues
+        git_dir = os.path.join(folder, '.git')
+        if os.path.exists(git_dir):
+            shutil.rmtree(git_dir)
+            yield "🧹 Removed .git directory"
         
         # Also clean up .gitattributes to remove LFS tracking
         gitattributes_path = os.path.join(folder, '.gitattributes')
@@ -1593,4 +1599,3 @@ with gr.Blocks(css=css) as demo:
 
 if __name__ == "__main__":
     demo.launch()
-    
