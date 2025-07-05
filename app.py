@@ -1,10 +1,5 @@
-# 특별한 설치가 필요한 패키지들
-                    special_packages = {
-                        "pytorch3d": "# pytorch3d requires special installation from https://github.com/facebookresearch/pytorch3d/blob/main/INSTALL.md",
-                        "torch-scatter": "# torch-scatter requires matching torch version",
-                        "torch-sparse": "# torch-sparse requires matching torch version",
-                        "torch-geometric": "# torch-geometric requires special installation"
-                    }import gradio as gr
+
+import gradio as gr
 from huggingface_hub import HfApi, create_repo
 from git import Repo
 import uuid 
