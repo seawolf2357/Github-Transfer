@@ -863,8 +863,9 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                         continue
                     
                     if line.startswith("git+"):
-                        # git 의존성 중 setup.py에서 torch를 import하는 경우 확인
-                        if "gaussian" in line.lower() or "rasterizer" in line.lower() or "diff-" in line.lower():
+                        # git 의존성 중 CUDA/컴파일이 필요한 경우 확인
+                        cuda_keywords = ["gaussian", "rasterizer", "diff-", "cuda", "nvdiffrast", "tiny-cuda"]
+                        if any(keyword in line.lower() for keyword in cuda_keywords):
                             problem_git_deps.append(line)
                         else:
                             git_deps.append(line)
@@ -876,10 +877,17 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                     else:
                         regular_deps.append(line)
                 
-                # torch가 없으면 추가
-                if not torch_deps and (problem_git_deps or any("torch" in dep for dep in git_deps)):
-                    torch_deps.append("torch>=2.0.0")
-                    yield "⚠️ Added torch dependency for git packages"
+                # CPU 버전 torch로 대체 제안
+                cpu_torch_suggested = False
+                for i, dep in enumerate(torch_deps):
+                    if "torch==" in dep or "torch>=" in dep:
+                        # CUDA 버전이 명시되어 있으면 CPU 버전 제안
+                        if "+cu" in dep:
+                            torch_deps[i] = dep.split("+cu")[0]
+                            cpu_torch_suggested = True
+                
+                if cpu_torch_suggested:
+                    yield "ℹ️ Converted torch to CPU version for HuggingFace Spaces compatibility"
                 
                 # 재정렬된 requirements.txt 작성
                 new_lines = []
@@ -902,10 +910,21 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                     new_lines.extend(git_deps)
                     new_lines.append("")
                 
-                # 4. 문제가 되는 git 의존성은 마지막에
+                # 문제가 되는 git 의존성은 제거하거나 주석 처리
                 if problem_git_deps:
-                    new_lines.append("# Git dependencies requiring torch (installed last)")
-                    new_lines.extend(problem_git_deps)
+                    new_lines.append("")
+                    new_lines.append("# ⚠️ CUDA-dependent git packages (commented out for CPU environment)")
+                    new_lines.append("# These packages require CUDA development environment and cannot be installed on HuggingFace Spaces")
+                    new_lines.append("# To use these, you need a local environment with CUDA toolkit installed")
+                    for dep in problem_git_deps:
+                        new_lines.append(f"# {dep}")
+                    
+                    # 대체 안내 추가
+                    new_lines.append("")
+                    new_lines.append("# Alternative: Use pre-built wheels or CPU versions if available")
+                    
+                    # 경고 메시지 출력
+                    yield f"⚠️ Commented out {len(problem_git_deps)} CUDA-dependent git packages (not compatible with HF Spaces)"
                 
                 # 빈 줄 제거하고 정리
                 final_lines = []
@@ -928,15 +947,61 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                 if git_deps or problem_git_deps:
                     yield f"   - Git dependencies: {len(git_deps + problem_git_deps)}"
                 
-                # pre-requirements.txt 생성 (torch만 포함)
-                if problem_git_deps and torch_deps:
-                    pre_req_path = Path(folder) / "pre-requirements.txt"
-                    pre_req_content = "\n".join(torch_deps)
-                    pre_req_path.write_text(pre_req_content, encoding="utf-8")
-                    
-                    # packages.txt는 문제가 있는 경우에만 생성
-                    # HuggingFace Spaces는 기본적으로 build-essential이 설치되어 있음
-                    yield "✅ Created pre-requirements.txt for torch dependencies"
+                # pre-requirements.txt는 더 이상 필요하지 않음 (통합된 requirements.txt 사용)
+                # packages.txt도 HF Spaces 기본 환경에서는 불필요
+                
+                # 대신 README에 로컬 실행 가이드 추가
+                if problem_git_deps:
+                    readme_path = Path(folder) / "README.md"
+                    if readme_path.exists():
+                        try:
+                            existing_readme = readme_path.read_text(encoding="utf-8")
+                            
+                            # YAML 헤더 이후에 로컬 실행 가이드 추가
+                            if "---" in existing_readme:
+                                parts = existing_readme.split("---", 2)
+                                if len(parts) >= 3:
+                                    yaml_header = parts[1]
+                                    content = parts[2]
+                                    
+                                    local_guide = f"""
+## ⚠️ GPU/CUDA Requirements
+
+This project contains CUDA-dependent packages that cannot run on standard HuggingFace Spaces (CPU environment).
+
+### Running Locally with GPU
+
+```bash
+# Install CUDA Toolkit (if not installed)
+# Visit: https://developer.nvidia.com/cuda-downloads
+
+# Clone this Space
+git clone https://huggingface.co/spaces/{repo_id}
+cd {repo_id.split('/')[-1]}
+
+# Install PyTorch with CUDA
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
+
+# Uncomment CUDA dependencies in requirements.txt
+# Then install all requirements
+pip install -r requirements.txt
+```
+
+### Enabling GPU on HuggingFace Spaces
+
+To use GPU on this Space:
+1. Go to Settings → Hardware
+2. Select GPU (T4 or A10G) 
+3. Costs apply for GPU usage
+
+---
+
+"""
+                                    new_readme = f"---{yaml_header}---\n{local_guide}{content}"
+                                    readme_path.write_text(new_readme, encoding="utf-8")
+                                    yield "📝 Added GPU setup guide to README.md"
+                        except Exception as e:
+                            yield f"⚠️ Could not update README with GPU guide: {str(e)}"
                     
             except Exception as e:
                 yield f"⚠️ Could not optimize requirements.txt: {str(e)}"
