@@ -751,8 +751,12 @@ if __name__ == "__main__":
     }
 
 # ========== 메인 배포 함수 (개선됨) ========== #
-def deploy(repo_url: str, hf_token: str, private: bool = False) -> str:
-    """레포지토리를 스마트하게 분석하여 Gradio Space로 배포"""
+def deploy(repo_url: str, hf_token: str, private: bool = False) -> tuple:
+    """레포지토리를 스마트하게 분석하여 Gradio Space로 배포
+    
+    Returns:
+        tuple: (space_url, analysis_dict) - Space URL과 분석 결과
+    """
     
     # 토큰 정리
     hf_token = hf_token.strip()
@@ -926,7 +930,7 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
             else:
                 raise
     
-    return f"https://huggingface.co/spaces/{space_id}"
+    return f"https://huggingface.co/spaces/{space_id}", analysis
 
 # ========== Gradio UI ========== #
 def launch_deploy(repo_url: str, private: bool) -> str:
@@ -952,7 +956,13 @@ HuggingFace 토큰이 필요합니다. Space Settings에서 HF_TOKEN을 설정�
     
     # 배포 실행
     try:
-        space_url = deploy(repo_url, hf_token, private)
+        result = deploy(repo_url, hf_token, private)
+        if isinstance(result, tuple):
+            space_url, analysis = result
+        else:
+            # 하위 호환성
+            space_url = result
+            analysis = {}
         
         # 레포지토리 이름 추출
         repo_parts = repo_url.rstrip("/").split("/")
