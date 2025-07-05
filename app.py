@@ -195,8 +195,19 @@ def deploy(repo_url: str, hf_token: str, private: bool = False) -> str:
         
         try:
             import git
+            # LFS 파일을 포함하여 클론
             git.Repo.clone_from(repo_url, src_path, depth=1)
             print("✅ 레포지토리 클론 완료")
+            
+            # Git LFS 파일 체크 및 다운로드 시도
+            try:
+                repo = git.Repo(src_path)
+                # LFS 파일 다운로드 시도
+                repo.git.lfs('pull')
+                print("✅ LFS 파일 다운로드 시도")
+            except Exception as lfs_error:
+                print(f"⚠️ LFS 파일 다운로드 건너뜀: {lfs_error}")
+                
         except Exception as e:
             print(f"❌ 레포 클론 실패: {e}")
             raise
@@ -269,9 +280,35 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                 if str(relative_path).lower() == "readme.md":
                     continue
                 
+                # LFS 포인터 파일 체크
+                is_lfs_pointer = False
+                try:
+                    with open(file_path, 'rb') as f:
+                        header = f.read(100)
+                        if header.startswith(b'version https://git-lfs.github.com/spec/'):
+                            is_lfs_pointer = True
+                            print(f"  ⚠️ LFS 파일 건너뜀: {relative_path}")
+                except:
+                    pass
+                
+                if is_lfs_pointer:
+                    continue
+                
                 # 대용량 파일 필터링 (100MB 이상)
-                if file_path.stat().st_size > 100 * 1024 * 1024:
-                    print(f"  ⚠️ 큰 파일 건너뜀: {relative_path} ({file_path.stat().st_size / 1024 / 1024:.1f}MB)")
+                try:
+                    file_size = file_path.stat().st_size
+                    if file_size > 100 * 1024 * 1024:
+                        print(f"  ⚠️ 큰 파일 건너뜀: {relative_path} ({file_size / 1024 / 1024:.1f}MB)")
+                        continue
+                except:
+                    continue
+                
+                # 특정 확장자 필터링 (대용량 미디어 파일)
+                skip_extensions = {'.mp4', '.avi', '.mov', '.mkv', '.wmv', '.flv',
+                                 '.zip', '.tar', '.gz', '.rar', '.7z',
+                                 '.weights', '.pkl', '.pth', '.h5', '.ckpt'}
+                if file_path.suffix.lower() in skip_extensions:
+                    print(f"  ⚠️ 미디어/아카이브 파일 건너뜀: {relative_path}")
                     continue
                 
                 files_to_upload.append((str(relative_path), file_path))
@@ -460,6 +497,30 @@ GitHub URL 형식으로 입력해주세요.
 동일한 이름의 Space가 이미 있습니다.
 - 기존 Space를 삭제하거나
 - 다른 Repository를 선택하세요"""
+        
+        elif "LFS pointer pointed to a file that does not exist" in error_msg:
+            return """### ⚠️ LFS 파일 오류
+
+저장소에 Git LFS로 관리되는 대용량 파일이 있지만 실제 파일이 없습니다.
+
+**해결 방법:**
+
+1. **자동 해결됨**: 
+   - LFS 파일들을 자동으로 제외하고 다시 시도하세요
+   - 비디오, 모델 파일 등은 건너뜁니다
+
+2. **수동으로 필요한 파일만 업로드**:
+   - Space를 수동으로 생성
+   - 필요한 코드 파일만 선택적으로 업로드
+
+3. **원본 저장소에서 LFS 파일 다운로드**:
+   ```bash
+   git clone <repo-url>
+   cd <repo-name>
+   git lfs pull
+   ```
+
+**참고**: Gradio 앱 실행에 필수적이지 않은 미디어 파일들은 제외해도 됩니다."""
         
         elif "429" in error_msg or "rate-limited" in error_msg.lower() or "Rate limit" in error_msg:
             # Space 이름 생성
