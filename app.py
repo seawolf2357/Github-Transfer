@@ -1327,6 +1327,9 @@ pinned: false
                 else:
                     yield f"   ❌ Upload failed after {max_retries} attempts"
                     raise upload_error
+        
+        if not upload_success:
+            raise Exception("Upload failed after all retries")
         except Exception as upload_error:
             # If upload fails, try to give more specific error info
             error_msg = str(upload_error)
