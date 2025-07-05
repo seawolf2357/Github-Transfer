@@ -413,6 +413,8 @@ def create_smart_template(repo_url: str, analysis: Dict) -> Dict:
     # 앱 타입별 템플릿 생성
     if needs_models and (has_cv or "animation" in repo_name.lower()):
         # 모델이 필요한 CV/Animation 앱
+        model_files_json = json.dumps(analysis.get("model_files", [])[:5]) if analysis else "[]"
+        
         app_code = f'''import gradio as gr
 import os
 import json
@@ -422,7 +424,7 @@ from pathlib import Path
 # {description}
 
 # 모델 파일 체크
-MODEL_FILES = {json.dumps(analysis.get("model_files", [])[:5])}
+MODEL_FILES = {model_files_json}
 REQUIRED_MODELS = [
     "lineart_extractor/annotator/ckpts/sk_model.pth",
     "lineart_extractor/annotator/ckpts/sk_model2.pth",
@@ -682,10 +684,17 @@ def main_function(input_data):
     Input received: {input_data}
     
     This is a template. Please implement the actual functionality from the repository.
+    '''
+    
+    # analysis가 있으면 추가 정보 포함
+    if analysis and analysis.get('entry_points'):
+        result += f'''
     
     **Repository Files Available:**
     {chr(10).join('- ' + f for f in analysis.get('entry_points', [])[:5])}
-    """
+    '''
+    
+    result += '"""'
     
     return result
 
@@ -716,21 +725,22 @@ with gr.Blocks(title="{repo_name}") as demo:
         with gr.Column():
             output_data = gr.Markdown(label="Output")
     
+    # 추가 정보 (analysis가 있는 경우만)
+    if analysis:
+        with gr.Accordion("Repository Information", open=False):
+            gr.Markdown(f"""
+            **Dependencies found:** {', '.join(analysis.get('dependencies', ['None'])[:10])}
+            
+            **Key files:** {', '.join(f for f in analysis.get('entry_points', ['None'])[:5])}
+            
+            **Model files:** {', '.join(analysis.get('model_files', ['None'])[:3])}
+            """)
+    
     process_btn.click(
         fn=main_function,
         inputs=input_data,
         outputs=output_data
     )
-    
-    # 추가 정보
-    with gr.Accordion("Repository Information", open=False):
-        gr.Markdown(f"""
-        **Dependencies found:** {', '.join(analysis.get('dependencies', ['None'])[:10])}
-        
-        **Key files:** {', '.join(f for f in analysis.get('entry_points', ['None'])[:5])}
-        
-        **Model files:** {', '.join(analysis.get('model_files', ['None'])[:3])}
-        """)
 
 if __name__ == "__main__":
     demo.launch()
@@ -820,16 +830,18 @@ def deploy(repo_url: str, hf_token: str, private: bool = False) -> str:
         print("\n🤖 스마트 Gradio 앱 생성 중...")
         generated = generate_gradio_app(repo_url, analysis, search_info)
         
-        if generated:
+        if generated and isinstance(generated, dict) and "app_py" in generated:
             app_content = generated.get("app_py", "")
             requirements_content = generated.get("requirements_txt", "gradio>=5.35.0")
             summary = generated.get("summary", "")
             print(f"✅ {summary}")
         else:
             # 폴백: 분석 기반 템플릿
+            print("ℹ️ 스마트 템플릿 생성 중...")
             template = create_smart_template(repo_url, analysis)
             app_content = template["app_py"]
             requirements_content = template["requirements_txt"]
+            print(f"✅ {template.get('summary', 'Template created')}")
         
         # README.md 생성
         readme_content = f"""---
