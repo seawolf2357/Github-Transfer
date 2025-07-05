@@ -19,6 +19,9 @@ from typing import Optional, Dict, List, Tuple
 # ========== LFS 처리 함수 (첫 번째 코드에서) ========== #
 def is_lfs_pointer_file(filepath):
     """Check if a file is a Git LFS pointer file."""
+    # Initialize analysis
+    analysis = {}
+    
     try:
         with open(filepath, 'rb') as f:
             header = f.read(100)
@@ -67,9 +70,24 @@ def analyze_repository(src_path: Path) -> Dict:
         analysis["has_requirements"] = True
         try:
             reqs = req_file.read_text(encoding="utf-8").strip().split("\n")
-            analysis["dependencies"] = [r.strip() for r in reqs if r.strip() and not r.startswith("#")]
+            # 의존성 필터링 및 정리
+            cleaned_deps = []
+            for r in reqs:
+                r = r.strip()
+                if r and not r.startswith("#"):
+                    # 버전 제약이 너무 엄격한 경우 완화
+                    if "==" in r and not r.startswith("git+"):
+                        pkg_name = r.split("==")[0]
+                        # 중요한 패키지는 버전 유지, 나머지는 >= 로 변경
+                        if pkg_name.lower() in ["torch", "tensorflow", "transformers", "numpy"]:
+                            cleaned_deps.append(r)
+                        else:
+                            cleaned_deps.append(f"{pkg_name}>={r.split('==')[1]}")
+                    else:
+                        cleaned_deps.append(r)
+            analysis["dependencies"] = cleaned_deps
         except:
-            pass
+            analysis["dependencies"] = []
     
     # README 분석
     for readme_name in ["README.md", "readme.md", "README.rst", "README.txt"]:
@@ -117,7 +135,7 @@ def analyze_repository(src_path: Path) -> Dict:
             relative_path = py_file.relative_to(src_path)
             
             # 엔트리 포인트 후보 찾기
-            if any(name in py_file.name for name in ["main.py", "app.py", "demo.py", "run.py", "server.py"]):
+            if any(name in py_file.name for name in ["main.py", "app.py", "demo.py", "run.py", "server.py", "streamlit_app.py"]):
                 analysis["entry_points"].append(str(relative_path))
             
             # 파일 내용 간단히 확인
@@ -381,17 +399,91 @@ def create_smart_template(repo_url: str, analysis: Dict) -> Dict:
     has_cv = any(lib in deps for lib in ["cv2", "PIL", "pillow", "opencv"])
     has_nlp = any(lib in deps for lib in ["transformers", "nltk", "spacy"])
     has_audio = any(lib in deps for lib in ["librosa", "soundfile", "pyaudio"])
+    has_3d = any(lib in deps for lib in ["gaussian", "rasterizer", "plyfile", "trimesh"])
     
-    # 기본 requirements
+    # 기본 requirements - git 의존성 제외
     requirements = ["gradio>=5.35.0"]
     if analysis and analysis.get("dependencies"):
-        # 주요 의존성만 필터링
-        filtered_deps = [dep for dep in analysis["dependencies"][:15] 
-                        if not dep.startswith("git+") and not dep.startswith("-e")]
+        # git+ 의존성과 로컬 의존성 제외
+        filtered_deps = []
+        for dep in analysis["dependencies"][:15]:
+            if not dep.startswith("git+") and not dep.startswith("-e") and not dep.startswith("file:"):
+                # 버전이 너무 엄격한 경우 완화
+                if "==" in dep and dep.split("==")[0].lower() not in ["torch", "tensorflow", "numpy"]:
+                    pkg_name = dep.split("==")[0]
+                    version = dep.split("==")[1]
+                    filtered_deps.append(f"{pkg_name}>={version}")
+                else:
+                    filtered_deps.append(dep)
         requirements.extend(filtered_deps)
     
     # 앱 타입별 템플릿 생성
-    if has_cv:
+    if has_3d or "gaussian" in repo_name.lower():
+        # 3D/Gaussian Splatting 앱
+        app_code = f'''import gradio as gr
+import os
+import sys
+
+# Repository: {repo_url}
+# {description}
+
+# Note: This project requires CUDA-enabled GPU and complex build dependencies
+# The original repository uses custom CUDA extensions that need compilation
+
+def process_3d(input_file):
+    """3D processing function - placeholder for actual implementation"""
+    if input_file is None:
+        return "Please upload a 3D file or image"
+    
+    info = """
+    ## ⚠️ Build Requirements Notice
+    
+    This project requires:
+    1. CUDA-enabled GPU
+    2. Custom C++/CUDA extensions compilation
+    3. Specific versions of PyTorch with CUDA support
+    
+    The git dependencies in requirements.txt need PyTorch to be installed first.
+    
+    For full functionality:
+    1. Install PyTorch with CUDA: `pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118`
+    2. Install build tools: `apt-get install build-essential python3-dev ninja-build`
+    3. Then install other requirements
+    
+    Original repository: {repo_url}
+    """
+    
+    return info
+
+# Gradio interface
+with gr.Blocks(title="{repo_name}") as demo:
+    gr.Markdown(f"""
+    # {repo_name.replace("-", " ").title()}
+    
+    {description}
+    
+    This space was created from: [{repo_url}]({repo_url})
+    
+    **Note**: This project has complex build requirements. See below for details.
+    """)
+    
+    with gr.Row():
+        with gr.Column():
+            input_file = gr.File(label="Upload 3D File or Image")
+            process_btn = gr.Button("Process", variant="primary")
+        
+        with gr.Column():
+            output_info = gr.Markdown()
+    
+    process_btn.click(
+        fn=process_3d,
+        inputs=input_file,
+        outputs=output_info
+    )
+
+if __name__ == "__main__":
+    demo.launch()
+'''
         app_code = f'''import gradio as gr
 from PIL import Image
 import numpy as np
@@ -562,13 +654,29 @@ if __name__ == "__main__":
     }
 
 # ========== 통합된 메인 clone 함수 ========== #
-def clone(profile: gr.OAuthProfile, oauth_token: gr.OAuthToken, repo_git, repo_hf, sdk_type, skip_lfs, enable_smart_generation):
+def clone(repo_git, repo_hf, sdk_type, skip_lfs, enable_smart_generation):
     """GitHub 레포지토리를 HuggingFace Space로 복제하고 스마트하게 app.py 생성"""
     folder = str(uuid.uuid4())
+    
+    # 환경변수에서 HF_TOKEN 가져오기
+    hf_token = os.getenv("HF_TOKEN")
+    if not hf_token:
+        yield "❌ Error: HF_TOKEN not found in environment variables. Please set it in the Space settings."
+        return
     
     try:
         # Initialize progress messages
         yield "🔄 Starting clone process..."
+        
+        # Get user info
+        api = HfApi(token=hf_token)
+        try:
+            user_info = api.whoami()
+            username = user_info["name"]
+            yield f"✅ Authenticated as: {username}"
+        except Exception as e:
+            yield f"❌ Authentication failed: {str(e)}"
+            return
         
         # Clone the repository
         yield f"📥 Cloning repository from {repo_git}..."
@@ -628,35 +736,71 @@ def clone(profile: gr.OAuthProfile, oauth_token: gr.OAuthToken, repo_git, repo_h
                 app_path.write_text(generated["app_py"], encoding="utf-8")
                 yield "✅ Smart app.py generated"
                 
-                # requirements.txt 업데이트
+                # requirements.txt 업데이트 - 의존성 순서 최적화
                 req_path = folder_path / "requirements.txt"
-                existing_reqs = set()
+                existing_reqs = []
                 if req_path.exists():
-                    existing_reqs = set(req_path.read_text(encoding="utf-8").strip().split("\n"))
+                    try:
+                        existing_reqs = req_path.read_text(encoding="utf-8").strip().split("\n")
+                    except:
+                        existing_reqs = []
                 
-                new_reqs = set(generated["requirements_txt"].strip().split("\n"))
-                all_reqs = existing_reqs.union(new_reqs)
+                new_reqs = generated["requirements_txt"].strip().split("\n") if generated["requirements_txt"] else []
                 
-                # gradio 버전 확인
-                gradio_reqs = [r for r in all_reqs if r.startswith("gradio")]
-                if gradio_reqs:
-                    all_reqs = {r for r in all_reqs if not r.startswith("gradio")}
-                    all_reqs.add("gradio>=5.35.0")
-                else:
-                    all_reqs.add("gradio>=5.35.0")
+                # 의존성 정리 및 순서 최적화
+                all_reqs = set()
+                git_reqs = []
+                torch_reqs = []
+                regular_reqs = []
                 
-                req_path.write_text("\n".join(sorted(all_reqs)), encoding="utf-8")
-                yield "✅ Requirements.txt updated"
+                for req in existing_reqs + new_reqs:
+                    req = req.strip()
+                    if not req or req.startswith("#"):
+                        continue
+                    
+                    # git+ 의존성은 따로 관리
+                    if req.startswith("git+"):
+                        git_reqs.append(req)
+                    # torch 관련 의존성은 먼저 설치
+                    elif "torch" in req.lower() or "cuda" in req.lower():
+                        torch_reqs.append(req)
+                    else:
+                        regular_reqs.append(req)
                 
-                # README.md 업데이트
+                # gradio 버전 확인 및 추가
+                has_gradio = any("gradio" in req for req in regular_reqs)
+                if not has_gradio:
+                    regular_reqs.append("gradio>=5.35.0")
+                
+                # 최종 requirements.txt 생성 (순서 중요)
+                final_reqs = []
+                
+                # 1. torch 관련 먼저
+                if torch_reqs:
+                    final_reqs.extend(sorted(set(torch_reqs)))
+                    final_reqs.append("")  # 빈 줄
+                
+                # 2. 일반 의존성
+                final_reqs.extend(sorted(set(regular_reqs)))
+                
+                # 3. git 의존성은 마지막에 (torch가 필요한 경우가 많음)
+                if git_reqs:
+                    final_reqs.append("")  # 빈 줄
+                    final_reqs.append("# Git dependencies (installed last)")
+                    final_reqs.extend(sorted(set(git_reqs)))
+                
+                req_content = "\n".join(final_reqs)
+                req_path.write_text(req_content, encoding="utf-8")
+                yield "✅ Requirements.txt updated with optimized dependency order"
+                
+                # README.md 업데이트 - 항상 생성하여 올바른 형식 보장
                 readme_path = folder_path / "README.md"
-                if not readme_path.exists():
-                    readme_content = f"""---
+                readme_content = f"""---
 title: {repo_hf.replace("-", " ").title()}
 emoji: 🚀
 colorFrom: blue
 colorTo: green
-sdk: gradio
+sdk: {sdk_type}
 sdk_version: "5.35.0"
 app_file: app.py
 pinned: false
@@ -674,8 +818,128 @@ The app.py was automatically generated based on repository analysis.
 
 Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
 """
-                    readme_path.write_text(readme_content, encoding="utf-8")
-                    yield "✅ README.md created"
+                readme_path.write_text(readme_content, encoding="utf-8")
+                yield "✅ README.md created/updated"
+        # 스마트 생성이 비활성화된 경우에도 README.md 확인 및 생성
+        readme_path = Path(folder) / "README.md"
+        if not readme_path.exists():
+            # 기본 README.md 생성
+            readme_content = f"""---
+title: {repo_hf.replace("-", " ").title()}
+emoji: 🚀
+colorFrom: blue
+colorTo: green
+sdk: {sdk_type}
+sdk_version: "5.35.0"
+app_file: app.py
+pinned: false
+---
+
+# {repo_hf.replace("-", " ").title()}
+
+Deployed from: {repo_git}
+
+Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
+"""
+            readme_path.write_text(readme_content, encoding="utf-8")
+            yield "✅ README.md created with required configuration"
+        
+        # requirements.txt 확인 및 문제 해결
+        req_path = Path(folder) / "requirements.txt"
+        if req_path.exists():
+            try:
+                req_content = req_path.read_text(encoding="utf-8")
+                lines = req_content.strip().split("\n")
+                
+                # 의존성 분류
+                torch_deps = []
+                git_deps = []
+                regular_deps = []
+                problem_git_deps = []  # torch가 필요한 git 의존성
+                
+                for line in lines:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    
+                    if line.startswith("git+"):
+                        # git 의존성 중 setup.py에서 torch를 import하는 경우 확인
+                        if "gaussian" in line.lower() or "rasterizer" in line.lower() or "diff-" in line.lower():
+                            problem_git_deps.append(line)
+                        else:
+                            git_deps.append(line)
+                    elif any(pkg in line.lower() for pkg in ["torch==", "torch>=", "torch~=", "torch<", "torch>", "torch[", "torch\n", "torch "]):
+                        # torch 패키지 찾기 (정확한 매칭)
+                        torch_deps.append(line)
+                    elif "torchvision" in line.lower() or "torchaudio" in line.lower():
+                        torch_deps.append(line)
+                    else:
+                        regular_deps.append(line)
+                
+                # torch가 없으면 추가
+                if not torch_deps and (problem_git_deps or any("torch" in dep for dep in git_deps)):
+                    torch_deps.append("torch>=2.0.0")
+                    yield "⚠️ Added torch dependency for git packages"
+                
+                # 재정렬된 requirements.txt 작성
+                new_lines = []
+                
+                # 1. 먼저 torch 설치
+                if torch_deps:
+                    new_lines.append("# PyTorch - Must be installed first")
+                    new_lines.extend(sorted(set(torch_deps)))
+                    new_lines.append("")
+                
+                # 2. 일반 의존성
+                if regular_deps:
+                    new_lines.append("# Core dependencies")  
+                    new_lines.extend(sorted(set(regular_deps)))
+                    new_lines.append("")
+                
+                # 3. 일반 git 의존성
+                if git_deps:
+                    new_lines.append("# Git dependencies")
+                    new_lines.extend(git_deps)
+                    new_lines.append("")
+                
+                # 4. 문제가 되는 git 의존성은 마지막에
+                if problem_git_deps:
+                    new_lines.append("# Git dependencies requiring torch (installed last)")
+                    new_lines.extend(problem_git_deps)
+                
+                # 빈 줄 제거하고 정리
+                final_lines = []
+                for i, line in enumerate(new_lines):
+                    # 주석 다음에 바로 내용이 있는지 확인
+                    if line.strip() and not (i > 0 and new_lines[i-1].startswith("#") and line == ""):
+                        final_lines.append(line)
+                    elif line == "" and i < len(new_lines) - 1:  # 중간의 빈 줄은 유지
+                        final_lines.append(line)
+                
+                req_path.write_text("\n".join(final_lines), encoding="utf-8")
+                
+                # 의존성 개수 통계
+                total_deps = len(torch_deps) + len(regular_deps) + len(git_deps) + len(problem_git_deps)
+                yield f"✅ Reorganized requirements.txt - Total {total_deps} dependencies"
+                if torch_deps:
+                    yield f"   - PyTorch packages: {len(torch_deps)}"
+                if regular_deps:
+                    yield f"   - Regular packages: {len(regular_deps)}"
+                if git_deps or problem_git_deps:
+                    yield f"   - Git dependencies: {len(git_deps + problem_git_deps)}"
+                
+                # pre-requirements.txt 생성 (torch만 포함)
+                if problem_git_deps and torch_deps:
+                    pre_req_path = Path(folder) / "pre-requirements.txt"
+                    pre_req_content = "\n".join(torch_deps)
+                    pre_req_path.write_text(pre_req_content, encoding="utf-8")
+                    
+                    # packages.txt는 문제가 있는 경우에만 생성
+                    # HuggingFace Spaces는 기본적으로 build-essential이 설치되어 있음
+                    yield "✅ Created pre-requirements.txt for torch dependencies"
+                    
+            except Exception as e:
+                yield f"⚠️ Could not optimize requirements.txt: {str(e)}"
         
         # Also clean up .gitattributes to remove LFS tracking
         gitattributes_path = os.path.join(folder, '.gitattributes')
@@ -696,6 +960,31 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                 # Remove empty .gitattributes
                 os.remove(gitattributes_path)
         
+        # 기존 README가 있는지 확인하고 Space 헤더가 없으면 추가
+        readme_path = Path(folder) / "README.md"
+        if readme_path.exists():
+            try:
+                existing_content = readme_path.read_text(encoding="utf-8")
+                # YAML 헤더가 없으면 추가
+                if not existing_content.strip().startswith("---"):
+                    yaml_header = f"""---
+title: {repo_hf.replace("-", " ").title()}
+emoji: 🚀
+colorFrom: blue
+colorTo: green
+sdk: {sdk_type}
+sdk_version: "5.35.0"
+app_file: app.py
+pinned: false
+---
+
+"""
+                    new_content = yaml_header + existing_content
+                    readme_path.write_text(new_content, encoding="utf-8")
+                    yield "✅ Updated README.md with Space configuration"
+            except Exception as e:
+                yield f"⚠️ Could not update README.md: {str(e)}"
+        
         # Remove .git directory to save space and avoid issues
         git_dir = os.path.join(folder, '.git')
         if os.path.exists(git_dir):
@@ -704,16 +993,17 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
         
         # Create the HuggingFace repo
         yield "🏗️ Creating Hugging Face Space..."
-        api = HfApi(token=oauth_token.token)
         
-        repo_id = f"{profile.username}/{slugify(repo_hf)}"
+        repo_id = f"{username}/{slugify(repo_hf)}"
         
         try:
-            api.create_repo(
-                repo_id,
+            # Create space with explicit token
+            space_url = api.create_repo(
+                repo_id=repo_id,
                 repo_type="space",
                 space_sdk=sdk_type,
-                exist_ok=True
+                exist_ok=True,
+                token=hf_token
             )
         except Exception as e:
             yield f"⚠️ Warning creating repo: {str(e)}. Attempting to continue..."
@@ -738,7 +1028,8 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                     repo_id=repo_id,
                     repo_type="space",
                     allow_patterns=None,
-                    ignore_patterns=None
+                    ignore_patterns=None,
+                    token=hf_token
                 )
             else:
                 yield "📤 Uploading to Hugging Face..."
@@ -747,7 +1038,8 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                     repo_id=repo_id,
                     repo_type="space",
                     allow_patterns=None,
-                    ignore_patterns=None
+                    ignore_patterns=None,
+                    token=hf_token
                 )
         except Exception as upload_error:
             # If upload fails, try to give more specific error info
@@ -768,13 +1060,41 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
         shutil.rmtree(folder)
         
         space_url = f"https://huggingface.co/spaces/{repo_id}"
-        yield f"✅ Successfully created: {space_url}"
+        
+        # 성공 메시지와 상세 정보 출력
+        yield f"""
+✅ **Successfully created Space!**
+
+🔗 **Your Space URL**: {space_url}
+
+📋 **Deployment Summary:**
+- **Space ID**: `{repo_id}`
+- **Source Repository**: {repo_git}
+- **SDK Type**: {sdk_type}
+- **Smart Generation**: {'Enabled' if enable_smart_generation else 'Disabled'}
+- **LFS Files**: {'Skipped' if skip_lfs else 'Included'}
+
+🚀 **Next Steps:**
+1. Click the link above to visit your Space
+2. Wait 2-3 minutes for the initial build to complete
+3. Check the "Logs" tab if you encounter any issues
+4. The Space will automatically rebuild when you make changes
+
+💡 **Tips:**
+- If the build fails, check the requirements.txt file
+- For GPU-required projects, enable GPU in Space Settings
+- You can edit files directly in the Space's Files tab
+"""
         
         if skip_lfs:
-            yield "⚠️ Note: LFS files were removed. The Space may be missing some large files (videos, models, etc.)"
+            yield "\n⚠️ **Note**: LFS files were removed. The Space may be missing some large files (videos, models, etc.)"
         
         if enable_smart_generation:
-            yield "🤖 Smart app.py was generated based on repository analysis"
+            yield "\n🤖 **Smart Generation**: An AI-generated Gradio interface was created based on repository analysis"
+        
+        # 추가 안내사항
+        if any(dep.startswith("git+") for dep in analysis.get("dependencies", [])):
+            yield "\n⚠️ **Build Notice**: This repository contains git dependencies that may take longer to build"
     
     except subprocess.CalledProcessError as e:
         if os.path.exists(folder):
@@ -836,7 +1156,27 @@ with gr.Blocks(css=css) as demo:
     - 🤖 **NEW: Smart app.py generation with AI analysis**
     """)
     
-    gr.LoginButton()
+    # Check for HF_TOKEN
+    if not os.getenv("HF_TOKEN"):
+        gr.Markdown("""
+        <div class="error-box">
+        <strong>❌ HF_TOKEN Required</strong><br>
+        Please set the HF_TOKEN environment variable in your Space settings:
+        <ol>
+            <li>Go to your Space Settings</li>
+            <li>Navigate to "Variables and secrets"</li>
+            <li>Add a new secret: Name = <code>HF_TOKEN</code>, Value = your Hugging Face write token</li>
+            <li>Get a token from: <a href="https://huggingface.co/settings/tokens" target="_blank">https://huggingface.co/settings/tokens</a></li>
+        </ol>
+        </div>
+        """)
+    else:
+        gr.Markdown("""
+        <div class="info-box">
+        <strong>✅ HF_TOKEN Found</strong><br>
+        Ready to clone repositories to your Hugging Face account.
+        </div>
+        """)
     
     with gr.Row():
         with gr.Column():
@@ -906,7 +1246,7 @@ with gr.Blocks(css=css) as demo:
     
     gr.Markdown("""
     ### 📝 Instructions:
-    1. **Login**: Click the login button to authenticate with Hugging Face
+    1. **Setup**: Make sure HF_TOKEN is set in your Space settings
     2. **Repository URL**: Enter the full GitHub repository URL
     3. **Space Name**: Choose a name for your new Space
     4. **SDK**: Select the appropriate SDK for your Space
@@ -932,6 +1272,24 @@ with gr.Blocks(css=css) as demo:
         inputs=[repo_git, repo_hf, sdk_choices, skip_lfs, enable_smart_generation],
         outputs=output
     )
+    
+    # 성공 사례 및 팁
+    gr.Markdown("""
+    ### 🌟 Success Tips:
+    
+    1. **For ML/AI Projects**: Enable GPU in Space Settings after deployment
+    2. **For Large Files**: Use Git LFS or host models on HuggingFace Hub
+    3. **For Complex Dependencies**: Check build logs and adjust requirements.txt
+    4. **For Private APIs**: Add secrets in Space Settings (Settings → Variables and secrets)
+    
+    ### 📊 Supported Project Types:
+    - 🤖 Machine Learning models (PyTorch, TensorFlow, Transformers)
+    - 🖼️ Computer Vision applications  
+    - 📝 NLP and text processing
+    - 🎵 Audio processing and generation
+    - 📈 Data visualization and analysis
+    - 🎮 Interactive demos and games
+    """)
 
 if __name__ == "__main__":
     demo.launch()
