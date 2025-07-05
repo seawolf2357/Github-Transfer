@@ -1,4 +1,33 @@
-import gradio as gr
+# 추가 버전 검증 및 수정
+                validated_deps = []
+                problematic_versions = {
+                    "opencv-python": {
+                        "4.10.0": "4.10.0.84",
+                        "4.10": "4.10.0.84",
+                        "4.9.0": "4.9.0.80",
+                        "4.8.0": "4.8.0.76"
+                    },
+                    "pillow": {
+                        "10.0": "10.0.0",
+                        "9.5": "9.5.0"
+                    }
+                }
+                
+                for dep in regular_deps:
+                    pkg_name = dep.split("==")[0].split(">=")[0].strip()
+                    if pkg_name in problematic_versions and "==" in dep:
+                        version = dep.split("==")[1].strip()
+                        if version in problematic_versions[pkg_name]:
+                            new_version = problematic_versions[pkg_name][version]
+                            new_dep = f"{pkg_name}>={new_version}"
+                            validated_deps.append(new_dep)
+                            yield f"   → Fixed version: {dep} → {new_dep}"
+                        else:
+                            validated_deps.append(dep)
+                    else:
+                        validated_deps.append(dep)
+                
+                regular_deps = validated_depsimport gradio as gr
 from huggingface_hub import HfApi, create_repo
 from git import Repo
 import uuid 
@@ -75,6 +104,12 @@ def analyze_repository(src_path: Path) -> Dict:
             for r in reqs:
                 r = r.strip()
                 if r and not r.startswith("#"):
+                    # 잘못된 버전 수정
+                    if "opencv-python==4.10.0" in r:
+                        r = "opencv-python>=4.10.0.82"
+                    elif "opencv-python==4.10" in r:
+                        r = "opencv-python>=4.10.0.82"
+                    
                     # 버전 제약이 너무 엄격한 경우 완화
                     if "==" in r and not r.startswith("git+"):
                         pkg_name = r.split("==")[0]
@@ -82,7 +117,11 @@ def analyze_repository(src_path: Path) -> Dict:
                         if pkg_name.lower() in ["torch", "tensorflow", "transformers", "numpy"]:
                             cleaned_deps.append(r)
                         else:
-                            cleaned_deps.append(f"{pkg_name}>={r.split('==')[1]}")
+                            version = r.split("==")[1]
+                            # 버전이 x.y 형식이면 x.y.0으로 변경
+                            if version.count('.') == 1:
+                                version = version + ".0"
+                            cleaned_deps.append(f"{pkg_name}>={version}")
                     else:
                         cleaned_deps.append(r)
             analysis["dependencies"] = cleaned_deps
@@ -874,6 +913,12 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                         # 패키지명 추출 (버전 지정자 제거)
                         pkg_name = line.split("==")[0].split(">=")[0].split("<=")[0].split(">")[0].split("<")[0].split("~=")[0].split("[")[0].strip()
                         
+                        # 특정 패키지의 잘못된 버전 수정
+                        if pkg_name == "opencv-python":
+                            if "==4.10.0" in line or "==4.10" in line:
+                                line = "opencv-python>=4.10.0.82"
+                                yield "📝 Fixed opencv-python version (4.10.0 → 4.10.0.82)"
+                        
                         # 중복 체크
                         if pkg_name in seen_packages:
                             # 이미 있는 패키지면 버전 비교
@@ -888,10 +933,12 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                                 try:
                                     new_ver = line.split("==")[1]
                                     old_ver = existing.split("==")[1]
+                                    # 버전 비교 (간단한 문자열 비교)
                                     if new_ver > old_ver:
                                         seen_packages[pkg_name] = line
                                 except:
                                     pass
+                            yield f"   → Resolved duplicate: {pkg_name} - using {seen_packages[pkg_name]}"
                         else:
                             seen_packages[pkg_name] = line
                 
