@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HF Space Auto-Deployer - 최종 수정 버전
+HF Space Auto-Deployer - README 오류 수정 버전
 ----------------------------------------
 공개 Git 레포지토리를 Hugging Face Gradio Space로 자동 변환 및 배포합니다.
 Git 명령어를 사용하지 않고 HuggingFace API만 사용하는 안정적인 버전입니다.
@@ -235,63 +235,14 @@ def deploy(repo_url: str, hf_token: str, private: bool = False) -> str:
             # requirements.txt가 없으면 기본 생성
             requirements_content = "gradio>=5.35.0\n"
         
-        # README.md 확인 및 Space용으로 수정
-        readme_path = src_path / "README.md"
-        if readme_path.exists():
-            readme_content = readme_path.read_text(encoding="utf-8", errors="ignore")
-            # YAML 헤더가 없으면 추가
-            if not readme_content.startswith("---"):
-                yaml_header = f"""---
+        # README.md 생성 (YAML 헤더를 정확하게 생성)
+        readme_content = f"""---
 title: {repo_name.replace("-", " ").title()}
 emoji: 🚀
 colorFrom: blue
 colorTo: green
 sdk: gradio
-sdk_version: 5.35.0
-app_file: app.py
-pinned: false
----
-
-"""
-                readme_content = yaml_header + readme_content
-            else:
-                # 기존 YAML 헤더가 있으면 필수 필드 확인 및 추가
-                import re
-                yaml_match = re.match(r'^---\n(.*?)\n---', readme_content, re.DOTALL)
-                if yaml_match:
-                    yaml_content = yaml_match.group(1)
-                    yaml_lines = yaml_content.split('\n')
-                    
-                    # 필수 필드 확인
-                    has_title = any('title:' in line for line in yaml_lines)
-                    has_sdk = any('sdk:' in line for line in yaml_lines)
-                    has_sdk_version = any('sdk_version:' in line for line in yaml_lines)
-                    has_app_file = any('app_file:' in line for line in yaml_lines)
-                    
-                    # 누락된 필드 추가
-                    new_yaml_lines = []
-                    if not has_title:
-                        new_yaml_lines.append(f'title: {repo_name.replace("-", " ").title()}')
-                    if not has_sdk:
-                        new_yaml_lines.append('sdk: gradio')
-                    if not has_sdk_version:
-                        new_yaml_lines.append('sdk_version: 5.35.0')
-                    if not has_app_file:
-                        new_yaml_lines.append('app_file: app.py')
-                    
-                    # 기존 YAML에 누락된 필드 추가
-                    if new_yaml_lines:
-                        yaml_lines.extend(new_yaml_lines)
-                        new_yaml = '\n'.join(yaml_lines)
-                        readme_content = f"---\n{new_yaml}\n---\n" + readme_content[yaml_match.end():]
-        else:
-            readme_content = f"""---
-title: {repo_name.replace("-", " ").title()}
-emoji: 🚀
-colorFrom: blue
-colorTo: green
-sdk: gradio
-sdk_version: 5.35.0
+sdk_version: "5.35.0"
 app_file: app.py
 pinned: false
 ---
@@ -299,6 +250,8 @@ pinned: false
 # {repo_name.replace("-", " ").title()}
 
 Deployed from: {repo_url}
+
+Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
 """
         
         # 파일 업로드
@@ -311,6 +264,10 @@ Deployed from: {repo_url}
         for file_path in src_path.rglob("*"):
             if file_path.is_file() and ".git" not in str(file_path):
                 relative_path = file_path.relative_to(src_path)
+                
+                # README.md는 건너뛰기 (나중에 새로 생성)
+                if str(relative_path).lower() == "readme.md":
+                    continue
                 
                 # 대용량 파일 필터링 (100MB 이상)
                 if file_path.stat().st_size > 100 * 1024 * 1024:
@@ -354,7 +311,7 @@ if __name__ == "__main__":
         # requirements.txt 업데이트
         files_to_upload.insert(0, ("requirements.txt", requirements_content))
         
-        # README.md 업데이트
+        # README.md를 맨 앞에 추가 (항상 새로 생성)
         files_to_upload.insert(0, ("README.md", readme_content))
         
         # 모든 파일 업로드
@@ -398,40 +355,6 @@ if __name__ == "__main__":
                     raise
         
         print(f"\n✅ 총 {uploaded_count}개 파일 업로드 완료!")
-        
-        # 추가로 README.md가 제대로 업로드되었는지 확인
-        print("\n📋 README.md 최종 확인...")
-        try:
-            # README.md 내용 재확인
-            final_readme = f"""---
-title: {repo_name.replace("-", " ").title()}
-emoji: 🚀
-colorFrom: blue
-colorTo: green
-sdk: gradio
-sdk_version: 5.35.0
-app_file: app.py
-pinned: false
----
-
-# {repo_name.replace("-", " ").title()}
-
-Deployed from: {repo_url}
-
-Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
-"""
-            
-            # README.md 재업로드 (덮어쓰기)
-            api.upload_file(
-                path_or_fileobj=final_readme.encode("utf-8"),
-                path_in_repo="README.md",
-                repo_id=space_id,
-                repo_type="space",
-                commit_message="Fix README.md configuration"
-            )
-            print("✅ README.md 구성 확인 완료")
-        except Exception as e:
-            print(f"⚠️ README.md 재업로드 경고: {e}")
     
     return f"https://huggingface.co/spaces/{space_id}"
 
