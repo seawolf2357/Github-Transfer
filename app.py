@@ -1,8 +1,4 @@
-# gradio 버전 확인
-                has_gradio = any("gradio" in pkg for pkg in seen_packages.keys())
-                if not has_gradio:
-                    regular_deps.append("gradio>=5.35.0")
-                    seen_packages["gradio"] = "gradio>=5.35.0"import gradio as gr
+import gradio as gr
 from huggingface_hub import HfApi, create_repo
 from git import Repo
 import uuid 
@@ -905,6 +901,12 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                         torch_deps.append(dep_line)
                     else:
                         regular_deps.append(dep_line)
+                
+                # gradio 버전 확인
+                has_gradio = any("gradio" in pkg for pkg in seen_packages.keys())
+                if not has_gradio:
+                    regular_deps.append("gradio>=5.35.0")
+                    seen_packages["gradio"] = "gradio>=5.35.0"
                 
                 # torch가 없으면 추가 (CUDA 의존성이 있는 경우)
                 torch_packages = [p for p in seen_packages.keys() if p == "torch"]
