@@ -314,47 +314,66 @@ if __name__ == "__main__":
         # README.md를 맨 앞에 추가 (항상 새로 생성)
         files_to_upload.insert(0, ("README.md", readme_content))
         
-        # 모든 파일 업로드
-        uploaded_count = 0
+        # 모든 파일을 한 번에 업로드 (rate limit 회피)
+        print("\n📤 파일 준비 중...")
+        
+        # 임시 디렉토리 생성
+        upload_dir = work_path / "upload"
+        upload_dir.mkdir(exist_ok=True)
+        
+        # 파일 준비
         for file_info in files_to_upload:
             try:
                 if isinstance(file_info[1], str):
                     # 문자열 컨텐츠
                     path_in_repo = file_info[0]
                     content = file_info[1]
-                else:
-                    # 파일 경로
-                    path_in_repo = file_info[0]
-                    file_path = file_info[1]
                     
-                    # 텍스트 파일인지 바이너리 파일인지 확인
-                    try:
-                        content = file_path.read_text(encoding="utf-8")
-                    except:
-                        # 바이너리 파일
-                        content = file_path.read_bytes()
-                
-                print(f"  📄 Uploading {path_in_repo}...")
-                
-                # 디렉토리 구조 유지하며 업로드
-                api.upload_file(
-                    path_or_fileobj=content if isinstance(content, bytes) else content.encode("utf-8"),
-                    path_in_repo=path_in_repo,
-                    repo_id=space_id,
-                    repo_type="space",
-                    commit_message=f"Add {path_in_repo}"
-                )
-                uploaded_count += 1
-                
-            except Exception as e:
-                print(f"  ❌ {path_in_repo} 업로드 실패: {e}")
-                # 중요 파일이 아니면 계속 진행
-                if path_in_repo not in ["app.py", "requirements.txt", "README.md"]:
-                    continue
+                    # 디렉토리 생성
+                    file_path = upload_dir / path_in_repo
+                    file_path.parent.mkdir(parents=True, exist_ok=True)
+                    
+                    # 파일 쓰기
+                    file_path.write_text(content, encoding="utf-8")
                 else:
-                    raise
+                    # 파일 복사
+                    path_in_repo = file_info[0]
+                    src_file = file_info[1]
+                    
+                    # 디렉토리 생성
+                    dst_file = upload_dir / path_in_repo
+                    dst_file.parent.mkdir(parents=True, exist_ok=True)
+                    
+                    # 파일 복사
+                    shutil.copy2(src_file, dst_file)
+                    
+            except Exception as e:
+                print(f"  ⚠️ {path_in_repo} 준비 실패: {e}")
+                continue
         
-        print(f"\n✅ 총 {uploaded_count}개 파일 업로드 완료!")
+        # 한 번에 모든 파일 업로드
+        try:
+            print("\n📤 Space에 파일 업로드 중...")
+            api.upload_folder(
+                folder_path=upload_dir,
+                repo_id=space_id,
+                repo_type="space",
+                commit_message="Initial deployment from GitHub repository",
+                ignore_patterns=["*.pyc", "__pycache__", ".git*", ".DS_Store"]
+            )
+            print(f"\n✅ 모든 파일 업로드 완료!")
+        except Exception as e:
+            if "429" in str(e):
+                print(f"\n⚠️ Rate limit 오류: {e}")
+                print("\n💡 해결 방법:")
+                print("1. 1시간 후에 다시 시도하세요")
+                print("2. 또는 수동으로 Space를 생성하고 파일을 업로드하세요")
+                print(f"   - Space URL: https://huggingface.co/spaces/{space_id}")
+                raise RuntimeError("Rate limit에 걸렸습니다. 1시간 후 다시 시도해주세요.")
+            else:
+                raise
+        
+
     
     return f"https://huggingface.co/spaces/{space_id}"
 
@@ -441,6 +460,18 @@ GitHub URL 형식으로 입력해주세요.
 동일한 이름의 Space가 이미 있습니다.
 - 기존 Space를 삭제하거나
 - 다른 Repository를 선택하세요"""
+        
+        elif "429" in error_msg or "rate-limited" in error_msg.lower():
+            return """### ⚠️ Rate Limit 초과
+
+HuggingFace API 사용 한도를 초과했습니다.
+
+**해결 방법:**
+1. **1시간 후 재시도** - 자동으로 제한이 해제됩니다
+2. **수동 업로드** - Space를 직접 생성하고 파일 업로드
+3. **지원팀 문의** - website@huggingface.co
+
+**팁:** 새 사용자는 시간이 지남에 따라 한도가 증가합니다."""
         
         else:
             return f"""### ❌ 배포 오류
