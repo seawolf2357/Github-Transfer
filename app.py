@@ -1181,64 +1181,64 @@ pinned: false
             shutil.rmtree(git_dir)
             yield "🧹 Removed .git directory"
         
-        # Create the HuggingFace repo
+        # Create the HuggingFace repo with retries
         yield "🏗️ Creating Hugging Face Space..."
         
         repo_id = f"{username}/{slugify(repo_hf)}"
+        space_created = False
         
-        try:
-            # Create space with explicit token and error handling
-            yield f"   Creating Space: {repo_id}"
-            
-            # Try to create the space
+        # Space 생성 시도
+        for attempt in range(3):
             try:
-                api.create_repo(
+                yield f"   Creating Space: {repo_id} (attempt {attempt + 1}/3)"
+                
+                # 먼저 기존 Space가 있는지 확인
+                try:
+                    existing_space = api.space_info(repo_id=repo_id, token=hf_token)
+                    yield f"   ℹ️ Space already exists: {existing_space.id}"
+                    space_created = True
+                    break
+                except:
+                    # Space가 없으면 생성
+                    pass
+                
+                # Space 생성
+                create_result = api.create_repo(
                     repo_id=repo_id,
                     repo_type="space",
                     space_sdk=sdk_type,
-                    exist_ok=False,
+                    exist_ok=True,
+                    private=False,
                     token=hf_token
                 )
-                yield f"   ✅ Space created successfully"
-            except Exception as create_error:
-                error_msg = str(create_error)
-                if "already exists" in error_msg:
-                    yield f"   ℹ️ Space already exists, will update it"
-                else:
-                    # 더 자세한 오류 정보
-                    yield f"   ⚠️ Create error: {error_msg}"
-                    
-                    # 재시도: exist_ok=True로
-                    try:
-                        api.create_repo(
-                            repo_id=repo_id,
-                            repo_type="space",
-                            space_sdk=sdk_type,
-                            exist_ok=True,
-                            token=hf_token
-                        )
-                        yield f"   ✅ Space created/accessed on retry"
-                    except Exception as retry_error:
-                        yield f"   ❌ Failed to create space: {str(retry_error)}"
-                        raise
-            
-            # Space가 실제로 존재하는지 확인
-            try:
-                space_info = api.space_info(repo_id=repo_id, token=hf_token)
-                yield f"   ✅ Verified space exists: {space_info.id}"
-            except Exception as verify_error:
-                yield f"   ⚠️ Could not verify space: {str(verify_error)}"
-                # 잠시 대기 후 재시도
+                
+                # 생성 후 잠시 대기
                 import time
-                time.sleep(2)
-                try:
-                    space_info = api.space_info(repo_id=repo_id, token=hf_token)
-                    yield f"   ✅ Space verified on retry"
-                except:
-                    yield f"   ⚠️ Space verification failed, continuing anyway..."
+                time.sleep(3)
+                
+                # 생성 확인
+                space_info = api.space_info(repo_id=repo_id, token=hf_token)
+                yield f"   ✅ Space created successfully: {space_info.id}"
+                space_created = True
+                break
+                
+            except Exception as e:
+                error_msg = str(e)
+                yield f"   ⚠️ Attempt {attempt + 1} failed: {error_msg[:100]}..."
+                if attempt < 2:
+                    yield "   Retrying in 5 seconds..."
+                    import time
+                    time.sleep(5)
+                else:
+                    yield f"   ❌ Failed to create space after 3 attempts"
+                    raise Exception(f"Could not create space: {error_msg}")
+        
+        if not space_created:
+            raise Exception("Failed to create space")
         except Exception as e:
             yield f"⚠️ Warning during space creation: {str(e)}"
-            # 계속 진행
+            # 계속 진행하지 않고 오류 발생
+            raise
         
         # Check folder size
         folder_size = sum(os.path.getsize(os.path.join(dirpath, filename)) 
@@ -1251,45 +1251,96 @@ pinned: false
         file_count = sum(len(files) for _, _, files in os.walk(folder))
         yield f"📁 Total files to upload: {file_count}"
         
-        # Upload to HuggingFace
-        try:
-            if folder_size > 500:  # If larger than 500MB, use upload_large_folder
-                yield "📤 Uploading large folder to Hugging Face (this may take several minutes)..."
-                api.upload_large_folder(
-                    folder_path=folder,
-                    repo_id=repo_id,
-                    repo_type="space",
-                    token=hf_token,
-                    allow_patterns=None,
-                    ignore_patterns=["*.pyc", "__pycache__", ".git*", ".DS_Store"]
-                )
-            else:
-                yield "📤 Uploading to Hugging Face..."
-                api.upload_folder(
-                    folder_path=folder,
-                    repo_id=repo_id,
-                    repo_type="space",
-                    token=hf_token,
-                    allow_patterns=None,
-                    ignore_patterns=["*.pyc", "__pycache__", ".git*", ".DS_Store"]
-                )
-            
-            yield "✅ Upload completed successfully"
-            
-        except Exception as upload_error:
-            # If upload fails, try to give more specific error info
-            error_msg = str(upload_error)
-            if "LFS pointer" in error_msg:
-                yield "❌ Upload failed due to remaining LFS pointer files"
-                yield "🔍 Searching for remaining LFS pointers..."
+        # Upload to HuggingFace with retry logic
+        upload_success = False
+        max_retries = 3
+        
+        for attempt in range(max_retries):
+            try:
+                if attempt > 0:
+                    yield f"📤 Upload attempt {attempt + 1}/{max_retries}..."
+                    import time
+                    time.sleep(5)  # 재시도 전 대기
                 
-                # Do another scan for LFS files
-                for root, dirs, files in os.walk(folder):
-                    for file in files:
-                        filepath = os.path.join(root, file)
-                        if is_lfs_pointer_file(filepath):
-                            yield f"  Found LFS pointer: {filepath.replace(folder + os.sep, '')}"
-            raise upload_error
+                if folder_size > 500:  # If larger than 500MB, use upload_large_folder
+                    yield "📤 Uploading large folder to Hugging Face (this may take several minutes)..."
+                    api.upload_large_folder(
+                        folder_path=folder,
+                        repo_id=repo_id,
+                        repo_type="space",
+                        token=hf_token,
+                        commit_message="Deploy from GitHub repository",
+                        ignore_patterns=["*.pyc", "__pycache__", ".git*", ".DS_Store", "*.egg-info"]
+                    )
+                else:
+                    yield "📤 Uploading to Hugging Face..."
+                    api.upload_folder(
+                        folder_path=folder,
+                        repo_id=repo_id,
+                        repo_type="space",
+                        token=hf_token,
+                        commit_message="Deploy from GitHub repository",
+                        ignore_patterns=["*.pyc", "__pycache__", ".git*", ".DS_Store", "*.egg-info"]
+                    )
+                
+                upload_success = True
+                yield "✅ Upload completed successfully"
+                break
+                
+            except Exception as upload_error:
+                error_msg = str(upload_error)
+                
+                if "404" in error_msg and attempt < max_retries - 1:
+                    yield f"   ⚠️ Upload failed (404). Space might not be ready yet."
+                    yield "   Waiting 10 seconds before retry..."
+                    import time
+                    time.sleep(10)
+                    
+                    # Space 다시 확인
+                    try:
+                        space_info = api.space_info(repo_id=repo_id, token=hf_token)
+                        yield f"   ✅ Space confirmed to exist"
+                    except:
+                        # Space 재생성 시도
+                        yield "   🔄 Attempting to recreate space..."
+                        try:
+                            api.create_repo(
+                                repo_id=repo_id,
+                                repo_type="space",
+                                space_sdk=sdk_type,
+                                exist_ok=True,
+                                private=False,
+                                token=hf_token
+                            )
+                            yield "   ✅ Space recreated"
+                        except Exception as recreate_error:
+                            yield f"   ❌ Could not recreate space: {str(recreate_error)}"
+                
+                elif "LFS pointer" in error_msg:
+                    yield "❌ Upload failed due to remaining LFS pointer files"
+                    yield "🔍 Searching for remaining LFS pointers..."
+                    
+                    # Do another scan for LFS files
+                    lfs_count = 0
+                    for root, dirs, files in os.walk(folder):
+                        for file in files:
+                            filepath = os.path.join(root, file)
+                            if is_lfs_pointer_file(filepath):
+                                lfs_count += 1
+                                if lfs_count <= 5:  # 처음 5개만 표시
+                                    yield f"  Found LFS pointer: {filepath.replace(folder + os.sep, '')}"
+                    if lfs_count > 5:
+                        yield f"  ... and {lfs_count - 5} more LFS pointer files"
+                    raise upload_error
+                
+                elif attempt == max_retries - 1:
+                    yield f"❌ Upload failed after {max_retries} attempts: {error_msg[:200]}..."
+                    raise upload_error
+                else:
+                    yield f"   ⚠️ Upload failed: {error_msg[:100]}..."
+        
+        if not upload_success:
+            raise Exception("Upload failed after all retries")
         except Exception as upload_error:
             # If upload fails, try to give more specific error info
             error_msg = str(upload_error)
