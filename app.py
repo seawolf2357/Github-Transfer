@@ -494,6 +494,7 @@ with gr.Blocks(title="{repo_name}") as demo:
 if __name__ == "__main__":
     demo.launch()
 '''
+    elif has_cv:
         app_code = f'''import gradio as gr
 from PIL import Image
 import numpy as np
@@ -830,11 +831,12 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
 """
                 readme_path.write_text(readme_content, encoding="utf-8")
                 yield "✅ README.md created/updated"
-        # 스마트 생성이 비활성화된 경우에도 README.md 확인 및 생성
-        readme_path = Path(folder) / "README.md"
-        if not readme_path.exists():
-            # 기본 README.md 생성
-            readme_content = f"""---
+        else:
+            # 스마트 생성이 비활성화된 경우에도 README.md 확인 및 생성
+            readme_path = Path(folder) / "README.md"
+            if not readme_path.exists():
+                # 기본 README.md 생성
+                readme_content = f"""---
 title: {repo_hf.replace("-", " ").title()}
 emoji: 🚀
 colorFrom: blue
@@ -851,8 +853,8 @@ Deployed from: {repo_git}
 
 Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
 """
-            readme_path.write_text(readme_content, encoding="utf-8")
-            yield "✅ README.md created with required configuration"
+                readme_path.write_text(readme_content, encoding="utf-8")
+                yield "✅ README.md created with required configuration"
         
         # requirements.txt 확인 및 문제 해결
         req_path = Path(folder) / "requirements.txt"
@@ -1089,6 +1091,9 @@ Check out the configuration reference at https://huggingface.co/docs/hub/spaces-
                                     yaml_header = parts[1]
                                     content = parts[2]
                                     
+                                    # repo_id가 정의되지 않았으므로 repo_hf와 username 사용
+                                    repo_id = f"{username}/{slugify(repo_hf)}"
+                                    
                                     local_guide = f"""
 ## ⚠️ GPU/CUDA Requirements
 
@@ -1127,7 +1132,9 @@ To use GPU on this Space:
                                     yield "📝 Added GPU setup guide to README.md"
                         except Exception as e:
                             yield f"⚠️ Could not update README with GPU guide: {str(e)}"
-                    
+            except Exception as e:
+                yield f"⚠️ Error processing requirements.txt: {str(e)}"
+        
         # Remove .git directory to save space and avoid issues
         git_dir = os.path.join(folder, '.git')
         if os.path.exists(git_dir):
@@ -1177,12 +1184,6 @@ pinned: false
                     yield "✅ Updated README.md with Space configuration"
             except Exception as e:
                 yield f"⚠️ Could not update README.md: {str(e)}"
-        
-        # Remove .git directory to save space and avoid issues
-        git_dir = os.path.join(folder, '.git')
-        if os.path.exists(git_dir):
-            shutil.rmtree(git_dir)
-            yield "🧹 Removed .git directory"
         
         # Create the HuggingFace repo with retries
         yield "🏗️ Creating Hugging Face Space..."
@@ -1238,12 +1239,6 @@ pinned: false
         
         if not space_created:
             raise Exception("Failed to create space")
-        
-        # Check folder size
-        except Exception as e:
-            yield f"⚠️ Warning during space creation: {str(e)}"
-            # 계속 진행하지 않고 오류 발생
-            raise
         
         # Check folder size
         folder_size = sum(os.path.getsize(os.path.join(dirpath, filename)) 
@@ -1346,20 +1341,6 @@ pinned: false
         
         if not upload_success:
             raise Exception("Upload failed after all retries")
-        except Exception as upload_error:
-            # If upload fails, try to give more specific error info
-            error_msg = str(upload_error)
-            if "LFS pointer" in error_msg:
-                yield "❌ Upload failed due to remaining LFS pointer files"
-                yield "🔍 Searching for remaining LFS pointers..."
-                
-                # Do another scan for LFS files
-                for root, dirs, files in os.walk(folder):
-                    for file in files:
-                        filepath = os.path.join(root, file)
-                        if is_lfs_pointer_file(filepath):
-                            yield f"  Found LFS pointer: {filepath.replace(folder + os.sep, '')}"
-            raise upload_error
         
         # Clean up the temporary folder
         shutil.rmtree(folder)
@@ -1398,7 +1379,7 @@ pinned: false
             yield "\n🤖 **Smart Generation**: An AI-generated Gradio interface was created based on repository analysis"
         
         # 추가 안내사항
-        if any(dep.startswith("git+") for dep in analysis.get("dependencies", [])):
+        if any(dep.startswith("git+") for dep in analysis.get("dependencies", [])) if enable_smart_generation else False:
             yield "\n⚠️ **Build Notice**: This repository contains git dependencies that may take longer to build"
     
     except subprocess.CalledProcessError as e:
