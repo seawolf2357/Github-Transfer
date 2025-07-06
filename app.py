@@ -1228,6 +1228,36 @@ pinned: false
                 
             except Exception as e:
                 error_msg = str(e)
+                
+                # Rate limit 에러 처리
+                if "429" in error_msg or "Too Many Requests" in error_msg:
+                    yield f"""
+❌ **Rate Limit Error**
+
+You have reached the HuggingFace API rate limit for creating Spaces.
+
+**What this means:**
+- New users have limited Space creation quotas
+- You need to wait before creating more Spaces (usually 17-24 hours)
+- Your limits will increase over time as you use HuggingFace
+
+**Solutions:**
+1. **Wait**: Try again in 17-24 hours
+2. **Use existing Space**: Update an existing Space instead of creating a new one
+3. **Contact HuggingFace**: Email website@huggingface.co if you need immediate access
+4. **Alternative**: Create the Space manually on HuggingFace and upload the files
+
+**Manual Space Creation Steps:**
+1. Go to https://huggingface.co/new-space
+2. Create a Space named: `{repo_hf}`
+3. Select SDK: {sdk_type}
+4. After creation, use the "Files" tab to upload your repository contents
+
+Repository has been cloned to local folder and is ready for manual upload.
+"""
+                    # Rate limit의 경우 재시도하지 않음
+                    raise Exception(f"Rate limit reached. Please try again later or create the Space manually.")
+                
                 yield f"   ⚠️ Attempt {attempt + 1} failed: {error_msg[:100]}..."
                 if attempt < 2:
                     yield "   Retrying in 5 seconds..."
@@ -1461,6 +1491,20 @@ with gr.Blocks(css=css) as demo:
         <div class="info-box">
         <strong>✅ HF_TOKEN Found</strong><br>
         Ready to clone repositories to your Hugging Face account.
+        </div>
+        """)
+        
+        # Rate limit 경고 추가
+        gr.Markdown("""
+        <div class="warning-box">
+        <strong>⚠️ Rate Limits for New Users</strong><br>
+        New HuggingFace users have limited Space creation quotas:
+        <ul>
+            <li>You can create only a few Spaces per day initially</li>
+            <li>Limits increase over time with account activity</li>
+            <li>If you hit the limit, wait 17-24 hours or update existing Spaces</li>
+            <li>Contact website@huggingface.co for immediate access needs</li>
+        </ul>
         </div>
         """)
     
