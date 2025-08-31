@@ -6,3 +6,5 @@ huggingface_hub
 GitPython
 python-slugify
 uuid
+gitpython 
+pygithub
